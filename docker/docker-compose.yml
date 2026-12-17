@@ -6,6 +6,7 @@
 #   - ft-webdav         : Dedicated rootless read-only WebDAV for media players
 #   - openlist          : Backend cloud drive mount manager (139 / secondary / 115)
 #   - pansou            : Multi-channel cloud resource search engine
+#   - ft-web            : Native Web Management Console (single-port FastAPI + React SPA)
 #   - lucky (optional)  : TLS / DDNS / Geo-allowlist public reverse proxy (profile: edge)
 #
 # Quick start:
@@ -228,6 +229,65 @@ services:
       driver: json-file
       options:
         max-size: "20m"
+        max-file: "3"
+
+  ft-web:
+    build:
+      context: ..
+      dockerfile: docker/web/Dockerfile
+    image: cmcc-theater/ft-web:latest
+    container_name: ft-web
+    restart: unless-stopped
+    stop_grace_period: 20s
+    user: "${PUID:-1000}:${PGID:-1000}"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 384m
+    cpus: 1.0
+    pids_limit: 128
+    networks:
+      - ft-net
+    ports:
+      - "127.0.0.1:${FT_WEB_PORT:-8080}:${FT_WEB_PORT:-8080}"
+      - "${FT_HOST_LAN_IP:-127.0.0.1}:${FT_WEB_PORT:-8080}:${FT_WEB_PORT:-8080}"
+    dns:
+      - "${FT_DNS_PRIMARY:-223.5.5.5}"
+      - "${FT_DNS_SECONDARY:-119.29.29.29}"
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - FT_BASE_DIR=/app
+      - FT_WEB_PORT=${FT_WEB_PORT:-8080}
+      - FT_WEB_ADMIN_USER=${FT_WEB_ADMIN_USER:-admin}
+      - FT_WEB_ADMIN_PASSWORD=${FT_WEB_ADMIN_PASSWORD:-}
+      - FT_WEB_SESSION_SECRET=${FT_WEB_SESSION_SECRET:-}
+      - FT_WEB_DEMO_MODE=${FT_WEB_DEMO_MODE:-false}
+      - FT_CASX_URL=http://cloud-auto-save-x:5115/api
+      - FT_CASX_ORIGIN=http://cloud-auto-save-x:5115
+      - FT_OPENLIST_URL=http://openlist:5244
+      - FT_WEBDAV_URL=http://ft-webdav:5244
+      - FT_PANSOU_URL=http://pansou:80
+    volumes:
+      # Hardened default: read-only _fill/ telemetry mount (zero 139 API overhead).
+      # To allow controlled script mutations via writer.lock, switch :ro to :rw and mount .env.
+      - ../_fill:/app/_fill:ro
+      - ../configs/nginx:/app/configs/nginx:ro
+      - ../nginx-public:/app/nginx-public
+    healthcheck:
+      test:
+        - "CMD"
+        - "python3"
+        - "-c"
+        - "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.environ.get(\"FT_WEB_PORT\",\"8080\")}/api/health', timeout=4)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
         max-file: "3"
 
 networks:

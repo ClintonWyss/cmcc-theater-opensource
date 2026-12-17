@@ -1,0 +1,51 @@
+# ==============================================================================
+# CMCC Cloud Theater — Native Web Management Console (ft-web)
+# Multi-stage build: React/Vite SPA -> Single-port FastAPI runtime
+# ==============================================================================
+
+FROM node:22-alpine AS frontend-builder
+WORKDIR /build/web/frontend
+
+COPY web/frontend/package.json web/frontend/package-lock.json* ./
+RUN npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+
+COPY web/frontend/ ./
+RUN npm run build
+
+
+FROM python:3.12-slim AS runtime
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONUTF8=1 \
+    FT_BASE_DIR=/app \
+    FT_WEB_PORT=8080 \
+    FT_WEB_BIND_HOST=0.0.0.0
+
+WORKDIR /app
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends bash ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY web/backend/requirements.txt /app/web/backend/requirements.txt
+RUN pip install --no-cache-dir -r /app/web/backend/requirements.txt
+
+COPY .env.example /app/.env.example
+COPY scripts/ /app/scripts/
+COPY configs/ /app/configs/
+COPY web/__init__.py /app/web/__init__.py
+COPY web/backend/ /app/web/backend/
+COPY --from=frontend-builder /build/web/dist/ /app/web/dist/
+
+RUN groupadd -g 1000 theater \
+    && useradd -u 1000 -g 1000 -m -s /bin/bash theater \
+    && mkdir -p /app/_fill /app/nginx-public \
+    && chown -R 1000:1000 /app/_fill /app/nginx-public
+
+USER 1000:1000
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD python3 -c "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.environ.get(\"FT_WEB_PORT\", \"8080\")}/api/health', timeout=4)"
+
+CMD ["sh", "-c", "exec uvicorn web.backend.main:app --host ${FT_WEB_BIND_HOST:-0.0.0.0} --port ${FT_WEB_PORT:-8080} --no-access-log"]

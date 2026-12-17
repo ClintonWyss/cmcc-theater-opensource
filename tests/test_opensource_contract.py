@@ -55,7 +55,11 @@ class TestOpenSourceContract(unittest.TestCase):
             self.assertTrue((pathlib.Path(td) / "public-deny.inc").is_file())
 
     def test_all_python_files_compile(self):
+        ignored_dirs = {".git", "__pycache__", ".venv", "venv", "node_modules", "dist"}
         for py_file in sorted(REPO_ROOT.rglob("*.py")):
+            rel = py_file.relative_to(REPO_ROOT)
+            if any(part in ignored_dirs for part in rel.parts):
+                continue
             py_compile.compile(str(py_file), doraise=True)
 
     def test_zero_secret_leaks(self):
@@ -73,18 +77,59 @@ class TestOpenSourceContract(unittest.TestCase):
             pathlib.Path("scripts/git-hooks/pre-commit"),
             pathlib.Path("scripts/client/ft_offsite_sync.py"),
         }
+        ignored_dirs = {".git", "__pycache__", ".venv", "venv", "node_modules", "dist"}
+        binary_suffixes = {".png", ".jpg", ".jpeg", ".webp", ".ico", ".woff", ".woff2"}
         hits = []
         for f in sorted(REPO_ROOT.rglob("*")):
             if not f.is_file():
                 continue
             rel = f.relative_to(REPO_ROOT)
-            if rel in skip or ".git" in rel.parts or "__pycache__" in rel.parts:
+            if rel in skip or any(part in ignored_dirs for part in rel.parts) or f.suffix.lower() in binary_suffixes:
                 continue
             text = f.read_text(encoding="utf-8", errors="ignore")
             for idx, line in enumerate(text.splitlines(), 1):
                 if secret_re.search(line):
                     hits.append(f"{rel}:{idx}")
         self.assertEqual(hits, [], f"Potential secret leak detected: {hits}")
+
+    def test_zero_emoji_in_web_and_docs(self):
+        emoji_re = re.compile(
+            "["
+            "\U0001F300-\U0001FAFF"
+            "\U00002600-\U000027BF"
+            "\U00002300-\U000023FF"
+            "\U00002B00-\U00002BFF"
+            "\uFE0F"
+            "\u200D"
+            "]",
+            flags=re.UNICODE,
+        )
+        targets = [REPO_ROOT / "README.md", REPO_ROOT / "web" / "frontend" / "index.html"]
+        for base_dir, exts in (
+            (REPO_ROOT / "docs", {".md"}),
+            (REPO_ROOT / "web" / "backend", {".py"}),
+            (REPO_ROOT / "web" / "frontend" / "src", {".ts", ".tsx", ".css"}),
+        ):
+            if base_dir.is_dir():
+                for p in sorted(base_dir.rglob("*")):
+                    if p.is_file() and p.suffix in exts and p.name != "exit_codes.py":
+                        targets.append(p)
+        hits = []
+        for f in targets:
+            if not f.is_file():
+                continue
+            text = f.read_text(encoding="utf-8", errors="ignore")
+            for idx, line in enumerate(text.splitlines(), 1):
+                if emoji_re.search(line):
+                    hits.append(f"{f.relative_to(REPO_ROOT)}:{idx}")
+        self.assertEqual(hits, [], f"Forbidden Emoji characters found: {hits}")
+
+    def test_compose_includes_ft_web_and_preserves_services(self):
+        compose = (REPO_ROOT / "docker" / "docker-compose.yml").read_text(encoding="utf-8")
+        for svc in ("cloud-auto-save-x:", "ft-webdav:", "openlist:", "pansou:", "lucky:", "ft-web:"):
+            self.assertIn(svc, compose, f"Missing service {svc} in docker-compose.yml")
+        self.assertIn("../_fill:/app/_fill:ro", compose)
+        self.assertTrue((REPO_ROOT / "docker" / "web" / "Dockerfile").is_file())
 
 
 if __name__ == "__main__":

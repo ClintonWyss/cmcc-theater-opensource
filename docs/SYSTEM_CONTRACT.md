@@ -41,6 +41,11 @@ All scripts load `.env` automatically from `FT_ENV_FILE` or `<FT_BASE_DIR>/.env`
 | `FT_BULK_SEEDS_FILE` | *(empty)* | Discovery | Path to optional external JSON seed file for `casx_bulk.py` |
 | `FT_NOTIFY_TARGET` | *(empty)* | Alerts | Destination chat/channel ID for client alert relay |
 | `FEISHU_APP_ID` / `FEISHU_APP_SECRET` | *(empty)* | Alerts | Runtime-only Feishu app credentials on control node |
+| `FT_WEB_PORT` | `8080` | Web Console | Single-port FastAPI + React SPA binding port |
+| `FT_WEB_ADMIN_USER` | `admin` | Web Console | Admin username for HttpOnly Session Cookie login |
+| `FT_WEB_ADMIN_PASSWORD` | *(empty)* | Web Console | Admin password (unset in LIVE mode enforces fail-closed read-only write gate) |
+| `FT_WEB_SESSION_SECRET` | *(empty)* | Web Console | HMAC-SHA256 signing secret for `ft_web_session` cookies |
+| `FT_WEB_DEMO_MODE` | `false` | Web Console | Enables zero-NAS high-fidelity DEMO preview (`true` / `false`) |
 
 ---
 
@@ -53,6 +58,7 @@ All scripts load `.env` automatically from `FT_ENV_FILE` or `<FT_BASE_DIR>/.env`
 | **Cloud Backend** | `openlist-theater` | `127.0.0.1:5245` | `GET /ping` (`pong`) | Cloud drive mounts (`/139`, secondary, `/115`) & API |
 | **Resource Search** | `pansou` | `127.0.0.1:17080` | `GET /api/health` | Multi-channel search aggregation |
 | **Playback Pilot** | `ft-playback-pilot` | `ft-net:9011` *(internal only)* | `GET /healthz` | Revocable per-device playback token sidecar |
+| **Web Console** | `ft-web` | `127.0.0.1:${FT_WEB_PORT:-8080}` | `GET /api/health` | Native single-port FastAPI + React SPA operations console |
 | **Edge Proxy** *(opt)* | `lucky-edge` | `:${FT_PUBLIC_PORT}` | `GET /` on `:16601` | TLS termination, DDNS, CN+LAN geo-allowlist |
 
 ---
@@ -160,11 +166,20 @@ Phase-2 Web Management Console should treat `_fill/` and `data/` files as **read
 
 ---
 
-## 6. Health Check & Phase-2 Web API Readiness Checklist
+## 6. Native Web Management Console API Contract (`web/backend/`)
 
-For the Phase-2 Web Management Console backend (FastAPI / Node / Go):
-1. **Dashboard Overview (`GET /api/overview`)**: Read `_fill/nas_alert_state.json`, `_fill/p0_probe_state.json`, `_fill/strm_publish_state.json`, `_fill/api139_budget.json`, and `_fill/jobs.db` (all local, sub-10ms, zero 139 API calls).
-2. **Live Health Check (`POST /api/healthcheck/run`)**: Invoke `python3 scripts/ft_healthcheck.py --json` with bounded timeout (`<=120s`).
-3. **Configuration Management**: Edit `.env` (strictly masked secret fields in responses) and `ft_policy.json` (atomic temp-file + rename), then run `bash configs/nginx/render-nginx.sh` + `docker exec cloud-auto-save-x nginx -t && nginx -s reload` when gateway domains/ports change.
-4. **Safe Mutation Gate**: Any destructive action (task deletion, cloud file delete, STRM unpause, manual relay enqueue) MUST require a two-step preview → explicit confirmation token, pass arguments as JSON/argv arrays, and acquire `_fill/writer.lock`.
-5. **Credential Hygiene**: Never expose `.admin_pw`, `.session_token`, `.openlist_token`, `.webdav_probe_auth`, `.llm_env`, `FT_TMDB_API_KEY`, or signed 139 CDN `Location` URLs in Web API responses or frontend logs.
+Implemented in `web/backend/main.py` (single-port FastAPI serving built React SPA from `web/dist/`):
+1. **Authentication & Fail-Closed Write Gate**:
+   - `GET /api/health`: Unauthenticated container health endpoint (`status`, `mode`, `version`).
+   - `GET /api/auth/session`, `POST /api/auth/login`, `POST /api/auth/logout`: HMAC-SHA256 signed `HttpOnly`, `SameSite=Lax` cookie (`ft_web_session`). All other `/api/*` routes return `401` unless authenticated.
+   - In `LIVE` mode without `FT_WEB_ADMIN_PASSWORD`, login and mutating endpoints fail closed (`401`/`403`) with explicit operator guidance; mounting `_fill/` read-only (`:ro`, default in `docker-compose.yml`) additionally enforces `rc=78` (`SAFETY_BLOCKED`) on writer-lock mutations.
+2. **Zero-139-API Telemetry Endpoints** (local `_fill/*` & `jobs.db?mode=ro` read-only):
+   - `GET /api/overview`: Topology nodes, STRM circuit-breaker banner (`strm_publish_paused.json`), P0 probe state, 139 API budget series, 24h job trend, content audit coverage, encrypted backup status, and local outbox.
+   - `GET /api/media`: Media lifecycle wall (`task_lifecycle.json` + `content_audit.json`), relay queue (`relay_queue.json`), and `/pilot/` state.
+   - `GET /api/health-jobs`: 50-item modular health matrix (`nas_alert_state.json`) and execution ledger (`jobs.db`) with unified 6-code exit semantics (`0/1/2/75/78/124`) and sanitized `err_tail`.
+3. **Masked Configuration & Nginx Gateway Validation**:
+   - `GET /api/config` & `PUT /api/config`: Strictly allowlisted against `.env.example`; secret fields are never returned in plaintext (`••••••••` + 4-char hint only); LIVE updates use atomic `0600` temp-file replacement.
+   - `POST /api/actions/render-nginx`: Runs `configs/nginx/render-nginx.sh` (`shell=False`) and verifies zero unresolved `${FT_*}` placeholders.
+4. **Controlled Script Execution (`shell=False` + `_fill/writer.lock`)**:
+   - `POST /api/actions/healthcheck` (`ft_healthcheck.py --json`), `POST /api/actions/vod` (`ft_feishu_vod.py --stdin-json`, blocking unverified destructive delete with `rc=78`), `POST /api/actions/strm-publish`, `POST /api/actions/relay`, and `POST /api/actions/pilot`.
+5. **Credential & UI Hygiene**: Output sanitizer strips any accidental Bearer/Basic tokens, PATs, signed `cmecloud.cn` CDN URLs, and Unicode Emojis before returning responses to the browser.
