@@ -1,0 +1,17 @@
+#!/bin/sh
+# Pre-commit guard: Python compile + secret regex scan + contract unit tests
+# Install: ln -sf ../../scripts/git-hooks/pre-commit .git/hooks/pre-commit
+cd "$(git rev-parse --show-toplevel)" || exit 1
+files=$(git diff --cached --name-only --diff-filter=ACM | grep -E "\.py$")
+if [ -n "$files" ]; then
+  echo "$files" | xargs python3 -m py_compile || { echo "pre-commit: py_compile failed"; exit 1; }
+fi
+if git diff --cached -U0 -- . ":(exclude)scripts/git-hooks/*" ":(exclude)tests/test_opensource_contract.py" | grep -E "^\+" | grep -qE "(ghp_|github_pat_|sk-[A-Za-z0-9]{20}|AKIA[0-9A-Z]{16}|AGE-SECRET-KEY-1[0-9A-Z]{40,}|-----BEGIN [A-Z ]*PRIVATE KEY|[0-9]{8,10}:AA[A-Za-z0-9_-]{30,}|\boc_[0-9a-f]{24,}\b)"; then
+  echo "pre-commit: potential secret detected in staged diff, aborting"; exit 1
+fi
+for f in .env .admin_pw .session_token .openlist_token .llm_env .backup_passphrase .webdav_probe_auth; do
+  git diff --cached --name-only | grep -qx "$f" && { echo "pre-commit: refusing to commit $f"; exit 1; }
+done
+out=$(python3 -m unittest discover -s tests 2>&1)
+echo "$out" | grep -qE "^OK" || { echo "$out" | tail -30; echo "pre-commit: unit tests failed"; exit 1; }
+echo "pre-commit: $(echo "$out" | grep -E "^Ran") OK"

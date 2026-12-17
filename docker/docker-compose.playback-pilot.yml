@@ -1,0 +1,71 @@
+# ==============================================================================
+# Isolated Revocable Playback Pilot Sidecar (/pilot/)
+# ==============================================================================
+# Runs on internal Docker network only (no published host ports).
+# Proxied strictly via Nginx /pilot/ with stripped headers and Range forwarding.
+# ==============================================================================
+
+name: ft-playback-pilot
+
+services:
+  ft-playback-pilot:
+    image: python:3.12-slim
+    container_name: ft-playback-pilot
+    user: "${PUID:-1000}:${PGID:-1000}"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 96m
+    cpus: 0.5
+    pids_limit: 32
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+      FT_MV_DOMAIN: ${FT_MV_DOMAIN:-mv.example.com}
+      FT_PUBLIC_PORT: ${FT_PUBLIC_PORT:-8443}
+      FT_PUBLIC_SCHEME: ${FT_PUBLIC_SCHEME:-https}
+    command:
+      - python3
+      - /opt/ft/scripts/ft_playback_pilot.py
+      - --registry
+      - /data/registry.json
+      - serve
+      - --listen
+      - 0.0.0.0
+      - --port
+      - "${FT_PLAYBACK_PILOT_PORT:-9011}"
+      - --workers
+      - "4"
+      - --timeout
+      - "5"
+    volumes:
+      - ../scripts:/opt/ft/scripts:ro
+      - ../playback-pilot/runtime:/data:ro
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=8m
+    networks:
+      - cinema
+    healthcheck:
+      test:
+        - CMD
+        - python3
+        - -c
+        - "import os, urllib.request; p=os.environ.get('FT_PLAYBACK_PILOT_PORT','9011'); urllib.request.urlopen(f'http://127.0.0.1:{p}/healthz',timeout=3).read(128)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: 2m
+        max-file: "2"
+
+networks:
+  cinema:
+    external: true
+    name: cmcc-theater_ft-net

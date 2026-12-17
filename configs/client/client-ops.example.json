@@ -1,0 +1,10 @@
+{
+  "ssh_host": "theater-nas",
+  "nas_user_host": "theater@192.0.2.10",
+  "nas_ssh_port": "22",
+  "nas_ssh_key": "~/.ssh/id_ed25519",
+  "casx_dir": "/opt/cmcc-theater",
+  "notify_to": "",
+  "dms_ssh_host": "",
+  "dms_heartbeat_path": "/var/lib/ft-dms/mac_heartbeat"
+}

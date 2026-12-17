@@ -1,0 +1,15 @@
+[Unit]
+Description=Private bounded unswappable memory workspace for encrypted theater backups
+Before=cron.service
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Replace 1000:1000 with your service UID:GID (PUID:PGID in .env)
+ExecStart=/usr/bin/install -d -m 0700 -o 1000 -g 1000 /run/ft-backup-1000
+ExecStart=/usr/bin/mount -t tmpfs -o size=512m,noswap,nosuid,nodev,noexec,mode=0700,uid=1000,gid=1000 ft-backup-memory /run/ft-backup-1000
+ExecStop=/usr/bin/umount /run/ft-backup-1000
+
+[Install]
+WantedBy=multi-user.target

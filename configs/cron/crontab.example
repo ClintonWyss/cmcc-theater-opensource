@@ -1,0 +1,48 @@
+# ==============================================================================
+# CMCC Cloud Theater — Unified Server Crontab Template
+# ==============================================================================
+# Replace /opt/cmcc-theater with your actual FT_BASE_DIR.
+# Every job executes via scripts/ft_job.py for flock serialization,
+# process-group timeout cleanup, and SQLite job ledger recording (_fill/jobs.db).
+# ==============================================================================
+
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+FT_BASE_DIR=/opt/cmcc-theater
+
+# --- High-Frequency Guards & P0 Probes ---
+* * * * * cd "$FT_BASE_DIR" && /usr/bin/python3 scripts/ft_job.py --name minute_guards --every 1 --lock /tmp/ft_minute_guards.lock --timeout 180 -- /usr/bin/python3 scripts/ft_minute_guards.py >/dev/null 2>&1
+2-59/5 * * * * cd "$FT_BASE_DIR" && /usr/bin/python3 scripts/ft_job.py --name p0_probe --every 5 --lock /tmp/ft_p0_probe.lock --timeout 150 -- /usr/bin/python3 scripts/ft_p0_probe.py >> _fill/p0_probe_cron.log 2>&1
+4-59/5 * * * * cd "$FT_BASE_DIR" && /usr/bin/python3 scripts/ft_job.py --name strm_guard --every 5 --lock /tmp/ft_strm_guard.lock --finding-rc 2 --timeout 600 -- /usr/bin/python3 scripts/ft_strm_guard.py >/dev/null 2>&1
+
+# --- Episode Watchdog, Recovery & Channel Listeners ---
+1-59/5 0-4,6-23 * * * cd "$FT_BASE_DIR" && /usr/bin/python3 scripts/ft_job.py --name tglistener --every 5 --lock /tmp/ft_tglistener.lock --timeout 300 -- /usr/bin/python3 scripts/ft_tglistener.py --no-minute-guards >/dev/null 2>&1
+8,18,28,38,48,58 * * * * cd "$FT_BASE_DIR" && /usr/bin/python3 scripts/ft_job.py --name watchdog --every 10 --lock /tmp/ft_watchdog.lock --timeout 480 -- /usr/bin/python3 scripts/ft_watchdog.py --no-spawn-subjobs >/dev/null 2>&1
+3,13,23,33,43,53 * * * * cd "$FT_BASE_DIR" && /usr/bin/python3 scripts/ft_job.py --name strm_recover --every 10 --lock /tmp/ft_strm_recover.lock --finding-rc 2 --timeout 600 -- /usr/bin/python3 scripts/ft_strm_recover.py --apply >> _fill/strm_recover.log 2>&1
+15,45 * * * * cd "$FT_BASE_DIR" && /usr/bin/python3 scripts/ft_job.py --name gapscan --every 30 --lock /tmp/gapscan.lock --timeout 600 -- /usr/bin/python3 -u scripts/ft_gapscan.py --round 4 >> gapscan.log 2>&1
+22 * * * * cd "$FT_BASE_DIR" && /usr/bin/python3 scripts/ft_job.py --name multisrc --every 60 --lock /tmp/ft_multisrc.lock --timeout 900 -- /usr/bin/python3 -u scripts/ft_multisrc.py --apply --limit 25 >/dev/null 2>> _fill/multisrc_err.log
+37 * * * * cd "$FT_BASE_DIR" && /usr/bin/python3 scripts/ft_job.py --name watchdog_gov --every 60 --lock /tmp/ft_watchdog_gov.lock --timeout 600 -- /usr/bin/python3 scripts/ft_watchdog_gov.py >> _fill/watchdog_gov.log 2>&1
+50 * * * * cd "$FT_BASE_DIR" && /usr/bin/python3 scripts/ft_job.py --name workflow_sync --every 60 --lock /tmp/ft_wfsync.lock --timeout 300 -- /usr/bin/python3 scripts/ft_workflow_sync.py >> workflow_sync.log 2>&1
+
+# --- Health Alerting, Lagwatch & Metadata Sidecars ---
+25 */3 * * * cd "$FT_BASE_DIR" && /usr/bin/python3 scripts/ft_job.py --name nas_alert --every 180 --lock /tmp/ft_nas_alert.lock --timeout 1200 -- /usr/bin/python3 scripts/ft_nas_alert.py >/dev/null 2>&1
+40 */4 * * * cd "$FT_BASE_DIR" && /usr/bin/python3 scripts/ft_job.py --name lagwatch --every 240 --lock /tmp/ft_lagwatch.lock --timeout 1200 -- /usr/bin/python3 -u scripts/lagwatch.py --deep --quiet --no-spawn > _fill/lagwatch.log 2>&1
+7 */6 * * * cd "$FT_BASE_DIR" && /usr/bin/python3 scripts/ft_job.py --name stale_scan --every 360 --lock /tmp/ft_stale_scan.lock --finding-rc 2 --timeout 1200 -- /usr/bin/python3 scripts/stale_scan.py >> _fill/stale_scan.log 2>&1
+10 0,6,12,18 * * * cd "$FT_BASE_DIR" && /usr/bin/python3 scripts/ft_job.py --name nfo_sidecar --every 360 --lock /tmp/ft_nfo_sidecar.lock --timeout 300 -- /usr/bin/python3 scripts/ft_nfo_sidecar.py --budget 120 --limit 80 >> _fill/nfo_sidecar.log 2>&1
+40 1,7,13,19 * * * cd "$FT_BASE_DIR" && /usr/bin/python3 scripts/ft_job.py --name sub_fetcher --every 360 --lock /tmp/ft_sub_fetcher.lock --timeout 300 -- /usr/bin/python3 scripts/ft_sub_fetcher.py --budget 90 --limit 25 >> _fill/sub_fetcher.log 2>&1
+
+# --- Daily Maintenance, Relay Window, Audits & Backup ---
+15 0 * * * cd "$FT_BASE_DIR" && /usr/bin/python3 scripts/ft_job.py --name relay_night --every 1440 --lock /tmp/ft_relay_night_job.lock --timeout 22800 -- /usr/bin/python3 scripts/ft_relay_pipeline.py run-night-window --execute --json >> _fill/relay_night_cron.log 2>&1
+19 4 * * * cd "$FT_BASE_DIR" && /usr/bin/python3 scripts/ft_job.py --name log_trim --every 1440 --lock /tmp/ft_log_trim.lock --timeout 300 -- /usr/bin/python3 scripts/ft_log_trim.py >> _fill/log_trim.log 2>&1
+35 4 * * * cd "$FT_BASE_DIR" && /usr/bin/python3 scripts/ft_job.py --name stall_audit --every 1440 --lock /tmp/ft_stall_audit.lock --finding-rc 2 --timeout 700 -- /usr/bin/python3 -u scripts/ft_stall_audit.py --quiet > _fill/stall_audit.log 2>&1
+50 4 * * * cd "$FT_BASE_DIR" && /usr/bin/python3 scripts/ft_job.py --name transit_gc --every 1440 --lock /tmp/ft_transit_gc.lock --timeout 180 -- /usr/bin/python3 scripts/ft_transit_gc.py --apply >> _fill/transit_gc_cron.log 2>&1
+10 5 * * * cd "$FT_BASE_DIR" && /usr/bin/python3 scripts/ft_job.py --name morning_pipeline --every 1440 --timeout 3600 -- /usr/bin/python3 scripts/ft_morning_pipeline.py >/dev/null 2>&1
+0 6,18 * * * cd "$FT_BASE_DIR" && /usr/bin/python3 scripts/ft_job.py --name airing_schedule --every 720 --lock /tmp/ft_airing_schedule.lock --timeout 300 -- /usr/bin/python3 scripts/ft_airing_schedule.py >> _fill/airing_schedule.log 2>&1
+20 6 * * * cd "$FT_BASE_DIR" && /usr/bin/python3 scripts/ft_job.py --name backup_export --every 1440 --lock /tmp/ft_backup_export.lock --timeout 1800 -- /usr/bin/python3 scripts/ft_backup_export.py >> _fill/backup_export.log 2>&1
+34 10,20 * * * cd "$FT_BASE_DIR" && /usr/bin/python3 scripts/ft_job.py --name autopilot --every 720 --lock /tmp/ft_autopilot.lock --timeout 1200 -- /usr/bin/python3 scripts/casx_autopilot.py >/dev/null 2>&1
+20 18 * * * cd "$FT_BASE_DIR" && /usr/bin/python3 scripts/ft_job.py --name content_audit --every 1440 --lock /tmp/ft_content_audit.lock --finding-rc 2 --timeout 300 -- /usr/bin/python3 scripts/ft_content_audit.py >> _fill/content_audit_cron.log 2>&1
+30 23 * * * cd "$FT_BASE_DIR" && /usr/bin/python3 scripts/ft_job.py --name chart_sync --every 1440 --lock /tmp/ft_chart_sync.lock --timeout 600 -- /usr/bin/python3 scripts/ft_chart_sync.py --auto-enqueue --notify --json > _fill/chart_sync_cron.log 2>&1
+
+# --- Weekly Reports & Rechecks ---
+30 10 * * 6 cd "$FT_BASE_DIR" && /usr/bin/python3 scripts/ft_job.py --name restricted_recheck --every 10080 --lock /tmp/ft_restricted_recheck.lock --timeout 300 -- /usr/bin/python3 scripts/ft_restricted_recheck.py >> _fill/restricted_recheck.log 2>&1
+0 21 * * 0 cd "$FT_BASE_DIR" && /usr/bin/python3 scripts/ft_job.py --name weekly_report --every 10080 --lock /tmp/ft_weekly_report.lock --timeout 300 -- /usr/bin/python3 scripts/ft_weekly_report.py --send >> _fill/weekly_report.log 2>&1

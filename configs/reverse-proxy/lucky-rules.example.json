@@ -1,0 +1,43 @@
+{
+  "_comment": "Sanitized edge reverse-proxy routing template (Lucky v3 / Caddy / Nginx). Replace placeholders before import.",
+  "listen_port": 8443,
+  "tls": {
+    "enabled": true,
+    "min_version": "TLSv1.2",
+    "http3": true,
+    "acme_provider": "letsencrypt_dns01"
+  },
+  "default_proxy": "close",
+  "geo_allowlist": {
+    "enabled": true,
+    "countries": ["CN"],
+    "allow_private_lan": true
+  },
+  "sub_rules": [
+    {
+      "name": "theater-302-playback",
+      "domains": ["mv.example.com"],
+      "backend": "http://127.0.0.1:5115",
+      "preserve_host": true,
+      "forward_headers": {
+        "X-Forwarded-For": "$remote_addr",
+        "X-Forwarded-Proto": "https"
+      },
+      "response_headers": {
+        "Strict-Transport-Security": "max-age=31536000",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin"
+      }
+    },
+    {
+      "name": "theater-readonly-webdav",
+      "domains": ["dav.example.com"],
+      "backend": "http://127.0.0.1:5115",
+      "preserve_host": true,
+      "forward_headers": {
+        "X-Forwarded-For": "$remote_addr",
+        "X-Forwarded-Proto": "https"
+      }
+    }
+  ]
+}

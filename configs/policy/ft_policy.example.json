@@ -1,0 +1,36 @@
+{
+  "backup_enabled": false,
+  "manifest_export_enabled": false,
+  "offsite_config_backup_enabled": true,
+  "content_audit_limit": 180,
+  "content_audit_budget_seconds": 210,
+  "content_audit_missing_outcome_percent": 40,
+  "content_audit_workers": 2,
+  "content_audit_max_age_hours": 16,
+  "content_recheck_hours": 24,
+  "snapshot_max_age_hours": 30,
+  "preserve_future_placeholders": true,
+  "playback_auth_migration": false,
+  "ld_listener_enabled": false,
+  "tglistener_auto_movie_enabled": false,
+  "autopilot_movie_discovery_enabled": false,
+  "api139_daily_soft_budget": 15000,
+  "library_audit_collection_prefixes": [
+    "电影/合集系列/"
+  ],
+  "content_restricted_ack": {},
+  "variant_retention_registry": {},
+  "stale_gap_review_registry": {},
+  "relay_pipeline": {
+    "enabled": true,
+    "allowed_providers": ["139", "secondary", "115"],
+    "daily_write_limit_gib": 150,
+    "min_free_pause_gib": 100,
+    "min_free_resume_gib": 150,
+    "tertiary_daily_max_jobs": 5,
+    "night_window_start": "00:15",
+    "night_window_end": "06:30",
+    "chunk_size_mib": 100
+  },
+  "notes": "Copy to ft_policy.json at the repository root and customize thresholds as needed."
+}

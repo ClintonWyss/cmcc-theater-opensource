@@ -1,0 +1,9 @@
+[Unit]
+Description=Host IPv6 Prefix Sync & NDP Keepalive Guard
+After=network-online.target NetworkManager.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/opt/cmcc-theater/.env
+ExecStart=/usr/bin/python3 /opt/cmcc-theater/docker/host/ipv6_guard.py

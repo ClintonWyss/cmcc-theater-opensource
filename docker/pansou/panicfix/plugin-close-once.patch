@@ -1,0 +1,50 @@
+diff --git a/plugin/plugin.go b/plugin/plugin.go
+index 1864664..16e87da 100644
+--- a/plugin/plugin.go
++++ b/plugin/plugin.go
+@@ -997,16 +997,11 @@ func (p *BaseAsyncPlugin) AsyncSearchWithResult(
+ 	resultChan := make(chan []model.SearchResult, 1)
+ 	errorChan := make(chan error, 1)
+ 	doneChan := make(chan struct{})
++	doneOnce := &sync.Once{}
+ 
+ 	// 启动后台处理
+ 	go func() {
+-		defer func() {
+-			select {
+-			case <-doneChan:
+-			default:
+-				close(doneChan)
+-			}
+-		}()
++		defer doneOnce.Do(func() { close(doneChan) })
+ 
+ 		// 尝试获取工作槽
+ 		if !acquireWorkerSlot() {
+@@ -1056,7 +1051,7 @@ func (p *BaseAsyncPlugin) AsyncSearchWithResult(
+ 	// 超时或调用方取消：返回空结果，后台继续处理并填充缓存
+ 	pending := func() model.PluginSearchResult {
+ 		// 🔥 超时处理：返回空结果，后台继续处理
+-		go p.completeSearchInBackground(keyword, searchFunc, pluginSpecificCacheKey, mainCacheKey, doneChan, ext)
++		go p.completeSearchInBackground(keyword, searchFunc, pluginSpecificCacheKey, mainCacheKey, doneChan, doneOnce, ext)
+ 
+ 		// 存储临时缓存（标记为不完整）
+ 		apiResponseCache.Store(pluginSpecificCacheKey, cachedResponse{
+@@ -1132,15 +1127,10 @@ func (p *BaseAsyncPlugin) completeSearchInBackground(
+ 	pluginCacheKey string,
+ 	mainCacheKey string,
+ 	doneChan chan struct{},
++	doneOnce *sync.Once,
+ 	ext map[string]interface{},
+ ) {
+-	defer func() {
+-		select {
+-		case <-doneChan:
+-		default:
+-			close(doneChan)
+-		}
+-	}()
++	defer doneOnce.Do(func() { close(doneChan) })
+ 
+ 	// 执行完整搜索
+ 	results, err := searchFunc(p.backgroundHTTPClient(), keyword, ext)

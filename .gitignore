@@ -1,0 +1,108 @@
+# ==============================================================================
+# Secrets, Credentials & Local Environment
+# ==============================================================================
+.env
+.env.*
+!.env.example
+.llm_env
+.admin_pw
+.admin-password
+.session_token
+.openlist_token
+.webdav_probe_auth
+.backup_passphrase
+.backup_age_recipient
+.panel_pw
+*.key
+*.pem
+*.crt
+*.age
+*.enc
+*.secret
+secrets.json
+
+# ==============================================================================
+# Rendered Runtime Configs (Generated from Templates + .env)
+# ==============================================================================
+nginx-public/
+configs/nginx/mv-public-only.conf
+configs/nginx/public-deny.inc
+configs/policy/ft_policy.json
+configs/client/client-ops.json
+configs/llm.env
+ft_policy.json
+
+# ==============================================================================
+# Runtime Data, Databases, Media, STRM & Logs
+# ==============================================================================
+runtime/
+data/
+dav-data/
+strm/
+strm_raw/
+strm_bak*/
+nasfile/
+_fill/
+_backup/
+backups/
+_archive/
+_ft_transit/
+_relay_tmp/
+logs/
+tmp/
+playback-pilot/devices/
+playback-pilot/exports/
+playback-pilot/inventory/
+playback-pilot/runtime/
+
+*.strm
+*.nfo
+*.srt
+*.ass
+*.ssa
+*.vtt
+*.log
+*.log.*
+*.out
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.lock
+*.tmp
+*.bak
+*.bak*
+*.tar
+*.tar.gz
+*.tar.xz
+*.zip
+*.mp4
+*.mkv
+*.avi
+*.mov
+*.iso
+*.jpg
+*.jpeg
+*.png
+*.webp
+
+# Root-level runtime state snapshots
+*_state.json
+placeholder_list.json
+dup2_report.json
+
+# ==============================================================================
+# Python / IDE / OS Artifacts
+# ==============================================================================
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+node_modules/
+.DS_Store
+Thumbs.db

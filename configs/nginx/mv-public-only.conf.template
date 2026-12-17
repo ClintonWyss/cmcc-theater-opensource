@@ -1,0 +1,369 @@
+# ==============================================================================
+# CMCC Cloud Theater — Hardened Public Gateway Nginx Config Template
+# ==============================================================================
+# Render with: bash configs/nginx/render-nginx.sh (reads .env -> nginx-public/)
+#
+# Traffic Flow (Zero-Rating 302 Architecture):
+#   Edge TLS Proxy (:${FT_PUBLIC_PORT}) -> CASX container Nginx (:5115)
+#     - ${FT_MV_DOMAIN}  : Allows ONLY /dl/* (HTTP 302 -> CMCC 139 official CDN),
+#                          /pilot/* (revocable per-device sidecar), and /_unaired_notice.mp4.
+#                          All admin/API routes return 404.
+#     - ${FT_DAV_DOMAIN} : Allows ONLY read-only WebDAV (/dav/*, GET/HEAD/OPTIONS/PROPFIND)
+#                          for the dedicated read-only account (${FT_WEBDAV_READONLY_USER}).
+#                          Admin accounts, write methods, and dotfiles are blocked.
+#
+# Security Hardening:
+#   - Uses try_files /__ft_never_exists__ =404/401/403 (PRECONTENT phase) so
+#     limit_req (PREACCESS) and public-deny.inc (ACCESS) always execute first.
+#   - Buckets IPv6 addresses by /64 prefix to stop per-address rate-limit evasion.
+#   - Redacts media paths & credentials in public-audit.log while preserving route classes.
+#   - Isolates DAV auth-failure rate limiting on container-loopback 127.0.0.1:5116.
+# ==============================================================================
+
+# --- Per-IPv4/32 or Per-IPv6/64 rate-limit key (exempt private/loopback only) ---
+map $remote_addr $ft_dl_limit_key {
+    default                                                                                      $remote_addr;
+    ~^10\.                                                                                       "";
+    ~^172\.(1[6-9]|2[0-9]|3[01])\.                                                               "";
+    ~^192\.168\.                                                                                 "";
+    ~^127\.                                                                                      "";
+    ~^::1$                                                                                       "";
+    # Full 4 groups where 4th group is 0 -> normalize to 3-group ::/64
+    "~^([0-9a-fA-F]{1,4}:[0-9a-fA-F]{1,4}:[0-9a-fA-F]{1,4}):0:"                                 $1::/64;
+    # Full 4 groups before 5th group
+    "~^([0-9a-fA-F]{1,4}:[0-9a-fA-F]{1,4}:[0-9a-fA-F]{1,4}:[0-9a-fA-F]{1,4}):"                  $1::/64;
+    # 3 groups before :: -> group 4 is always 0
+    "~^([0-9a-fA-F]{1,4}:[0-9a-fA-F]{1,4}:[0-9a-fA-F]{1,4})::"                                  $1::/64;
+    # 2 groups before :: with 5 groups after
+    "~^([0-9a-fA-F]{1,4}:[0-9a-fA-F]{1,4})::([0-9a-fA-F]{1,4}):[0-9a-fA-F]{1,4}:[0-9a-fA-F]{1,4}:[0-9a-fA-F]{1,4}:[0-9a-fA-F]{1,4}$" $1:0:$2::/64;
+    # 2 groups before :: with <=4 groups after
+    "~^([0-9a-fA-F]{1,4}:[0-9a-fA-F]{1,4})::"                                                   $1::/64;
+    # 1 group before :: with 6 groups after
+    "~^([0-9a-fA-F]{1,4})::([0-9a-fA-F]{1,4}:[0-9a-fA-F]{1,4}):[0-9a-fA-F]{1,4}:[0-9a-fA-F]{1,4}:[0-9a-fA-F]{1,4}:[0-9a-fA-F]{1,4}$" $1:0:$2::/64;
+    # 1 group before :: with 5 groups after
+    "~^([0-9a-fA-F]{1,4})::([0-9a-fA-F]{1,4}):[0-9a-fA-F]{1,4}:[0-9a-fA-F]{1,4}:[0-9a-fA-F]{1,4}:[0-9a-fA-F]{1,4}$" $1:0:0:$2::/64;
+    # 1 group before :: with <=4 groups after
+    "~^([0-9a-fA-F]{1,4})::"                                                                    $1::/64;
+}
+
+# --- Allow X-FT-Probe: 1 to return real 404 ONLY from private/loopback probes ---
+map "$ft_dl_limit_key:$http_x_ft_probe" $ft_allow_probe_404 {
+    default 0;
+    ":1"    1;
+}
+
+# --- Audit log switch: omit normal 2xx/3xx; log all >=400 (and @unaired_fallback) ---
+map $status $ft_audit_log {
+    ~^[23]  0;
+    default 1;
+}
+
+# Log route classes only; never log raw media paths, tokens, or Referer URLs.
+map $uri $ft_public_route {
+    default /[redacted];
+    ~^/dl/ /dl/[redacted];
+    ~^/dav /dav/[redacted];
+    ~^/pilot/ /pilot/[redacted];
+    /dav /dav;
+    /dav/ /dav/;
+    /_unaired_notice.mp4 /_unaired_notice.mp4;
+}
+map $http_user_agent $ft_public_ua {
+    default -;
+    "~^curl/[0-9]{1,3}\\.[0-9]{1,3}(\\.[0-9]{1,3})?$" $http_user_agent;
+}
+map $http_authorization $ft_public_auth_class {
+    "" -;
+    default authenticated;
+}
+log_format ft_public '$remote_addr - $ft_public_auth_class [$time_local] "$request_method $ft_public_route $server_protocol" '
+                     '$status $body_bytes_sent "-" "$ft_public_ua"';
+
+# --- WebDAV account allowlist: empty header (for 401 challenge) or read-only user only ---
+# ${FT_WEBDAV_USER_B64_PREFIX} = base64("${FT_WEBDAV_READONLY_USER}:") without trailing '=' padding
+map $http_authorization $ft_dav_forbidden {
+    default                                             1;
+    ""                                                  0;
+    ~^[Bb][Aa][Ss][Ii][Cc]\s+${FT_WEBDAV_USER_B64_PREFIX} 0;
+}
+
+limit_req_zone $ft_dl_limit_key zone=ft_dl_per_ip:10m rate=120r/m;
+limit_req_zone $ft_dl_limit_key zone=ft_dav_per_ip:10m rate=600r/m;
+limit_req_zone $ft_dl_limit_key zone=ft_dav_authfail:10m rate=10r/m;
+limit_req_zone $ft_dl_limit_key zone=ft_scan_per_ip:10m rate=30r/m;
+
+# Container-loopback listener strictly for rate-limiting failed DAV auth responses.
+# Port 5116 MUST remain unpublished in docker-compose.yml.
+server {
+    listen 127.0.0.1:5116;
+    server_name _;
+    root /var/empty;
+    set_real_ip_from 127.0.0.1;
+    real_ip_header X-FT-Client-IP;
+    access_log off;
+
+    location / {
+        if ($realip_remote_addr != 127.0.0.1) {
+            return 403;
+        }
+        limit_req zone=ft_dav_authfail burst=10 nodelay;
+        limit_req_status 429;
+        limit_req_log_level warn;
+        more_set_headers 'WWW-Authenticate: Basic realm="Restricted"';
+        try_files /__ft_never_exists__ =401;
+    }
+}
+
+# --- Public 302 Playback & Pilot Gateway (${FT_MV_DOMAIN}) ---
+server {
+    listen 5115;
+    listen [::]:5115;
+    server_name ${FT_MV_DOMAIN};
+    root /var/empty;
+    error_log /dev/null crit;
+
+    include /etc/nginx/public.d/public-deny.inc;
+
+    set_real_ip_from ${FT_TRUSTED_PROXY_IP};
+    set_real_ip_from 172.16.0.0/12;
+    set_real_ip_from 127.0.0.1;
+    set_real_ip_from ::1;
+    real_ip_header X-Forwarded-For;
+    real_ip_recursive on;
+
+    more_clear_headers Server;
+    more_clear_headers X-Powered-By;
+
+    # Prevent slashless /pilot and /dl from emitting internal-port 301 redirects
+    location = /pilot {
+        limit_req zone=ft_scan_per_ip burst=30 nodelay;
+        limit_req_status 429;
+        limit_req_log_level warn;
+        access_log /var/log/nginx/public-audit.log ft_public if=$ft_audit_log;
+        add_header Strict-Transport-Security "max-age=31536000" always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        try_files /__ft_never_exists__ =404;
+    }
+
+    location = /dl {
+        limit_req zone=ft_scan_per_ip burst=30 nodelay;
+        limit_req_status 429;
+        limit_req_log_level warn;
+        access_log /var/log/nginx/public-audit.log ft_public if=$ft_audit_log;
+        add_header Strict-Transport-Security "max-age=31536000" always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        try_files /__ft_never_exists__ =404;
+    }
+
+    # Optional isolated revocable playback pilot sidecar
+    location ^~ /pilot/ {
+        limit_req zone=ft_dl_per_ip burst=30 nodelay;
+        limit_req_status 429;
+        limit_req_log_level warn;
+        limit_except GET HEAD { deny all; }
+        client_max_body_size 1k;
+        resolver 127.0.0.11 valid=10s ipv6=off;
+        set $ft_pilot_upstream ft-playback-pilot:${FT_PLAYBACK_PILOT_PORT};
+        proxy_pass http://$ft_pilot_upstream;
+        proxy_http_version 1.1;
+        proxy_pass_request_body off;
+        proxy_pass_request_headers off;
+        proxy_set_header Host ft-playback-pilot;
+        proxy_set_header Content-Length "";
+        proxy_set_header Connection close;
+        proxy_set_header Range $http_range;
+        proxy_set_header If-Range $http_if_range;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_intercept_errors off;
+        proxy_connect_timeout 1s;
+        proxy_read_timeout 8s;
+        proxy_send_timeout 3s;
+        proxy_hide_header Server;
+        proxy_hide_header X-Powered-By;
+        proxy_hide_header X-Accel-Redirect;
+        access_log /var/log/nginx/public-audit.log ft_public if=$ft_audit_log;
+        add_header Cache-Control "no-store" always;
+        add_header Referrer-Policy "no-referrer" always;
+    }
+
+    # Optional static notice clip returned when playing future-episode placeholder STRMs
+    location = /_unaired_notice.mp4 {
+        limit_req zone=ft_dl_per_ip burst=30 nodelay;
+        limit_req_status 429;
+        limit_req_log_level warn;
+        alias /strm_pub/.unaired_notice_4k.mp4;
+        mp4;
+        default_type video/mp4;
+        access_log /var/log/nginx/public-audit.log ft_public if=$ft_audit_log;
+        add_header Cache-Control "no-store, no-cache, must-revalidate, max-age=0" always;
+    }
+
+    location @unaired_fallback {
+        access_log /var/log/nginx/public-audit.log ft_public;
+        add_header Cache-Control "no-store, no-cache, must-revalidate, max-age=0" always;
+        if ($ft_allow_probe_404) {
+            return 404;
+        }
+        return 302 ${FT_PUBLIC_MV_BASE}/_unaired_notice.mp4;
+    }
+
+    # Main 302 zero-rating playback path (CASX backend :9000 issues 302 -> CMCC 139 CDN)
+    location ^~ /dl/ {
+        limit_req zone=ft_dl_per_ip burst=120 nodelay;
+        limit_req_status 429;
+        limit_req_log_level warn;
+
+        proxy_pass http://127.0.0.1:9000;
+        proxy_http_version 1.1;
+        access_log /var/log/nginx/public-audit.log ft_public if=$ft_audit_log;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_intercept_errors on;
+        error_page 404 = @unaired_fallback;
+
+        proxy_hide_header Server;
+        proxy_hide_header X-Powered-By;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+
+        proxy_send_timeout 3600s;
+        proxy_read_timeout 3600s;
+
+        # Pass through real 404 for subtitle/NFO/artwork sidecars (never redirect to MP4 notice)
+        location ~* \.(srt|ass|ssa|vtt|sub|idx|sup|nfo|jpg|jpeg|png|webp)$ {
+            proxy_pass http://127.0.0.1:9000;
+            proxy_http_version 1.1;
+            access_log /var/log/nginx/public-audit.log ft_public if=$ft_audit_log;
+            proxy_buffering off;
+            proxy_cache off;
+            proxy_intercept_errors off;
+
+            proxy_hide_header Server;
+            proxy_hide_header X-Powered-By;
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto https;
+        }
+    }
+
+    # Block all admin/UI/API routes on public host
+    location / {
+        limit_req zone=ft_scan_per_ip burst=30 nodelay;
+        limit_req_status 429;
+        limit_req_log_level warn;
+        access_log /var/log/nginx/public-audit.log ft_public if=$ft_audit_log;
+        add_header Strict-Transport-Security "max-age=31536000" always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        try_files /__ft_never_exists__ =404;
+    }
+}
+
+# --- Public Read-Only WebDAV Gateway (${FT_DAV_DOMAIN}) ---
+server {
+    listen 5115;
+    listen [::]:5115;
+    server_name ${FT_DAV_DOMAIN};
+    root /var/empty;
+    error_log /dev/null crit;
+
+    include /etc/nginx/public.d/public-deny.inc;
+
+    set_real_ip_from ${FT_TRUSTED_PROXY_IP};
+    set_real_ip_from 172.16.0.0/12;
+    set_real_ip_from 127.0.0.1;
+    set_real_ip_from ::1;
+    real_ip_header X-Forwarded-For;
+    real_ip_recursive on;
+
+    more_clear_headers Server;
+    more_clear_headers X-Powered-By;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    client_max_body_size 1m;
+
+    location @dav_forbidden {
+        limit_req zone=ft_dav_authfail burst=10 nodelay;
+        limit_req_status 429;
+        limit_req_log_level warn;
+        access_log /var/log/nginx/public-audit.log ft_public if=$ft_audit_log;
+        add_header Strict-Transport-Security "max-age=31536000" always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        try_files /__ft_never_exists__ =403;
+    }
+
+    location @dav_unauth {
+        proxy_pass http://127.0.0.1:5116;
+        proxy_method GET;
+        proxy_pass_request_headers off;
+        proxy_pass_request_body off;
+        proxy_set_header Host localhost;
+        proxy_set_header X-FT-Client-IP $remote_addr;
+        proxy_set_header Content-Length "";
+        proxy_intercept_errors off;
+        proxy_connect_timeout 1s;
+        proxy_read_timeout 3s;
+        access_log /var/log/nginx/public-audit.log ft_public if=$ft_audit_log;
+        more_set_headers 'WWW-Authenticate: Basic realm="Restricted"';
+        add_header Strict-Transport-Security "max-age=31536000" always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    }
+
+    # Block direct access to dotfiles under /dav/
+    location ~ ^/dav/(?:.*/)?\. {
+        limit_req zone=ft_scan_per_ip burst=30 nodelay;
+        limit_req_status 429;
+        limit_req_log_level warn;
+        access_log /var/log/nginx/public-audit.log ft_public if=$ft_audit_log;
+        try_files /__ft_never_exists__ =404;
+    }
+
+    location ~ ^/dav(/.*)?$ {
+        limit_except GET HEAD OPTIONS PROPFIND {
+            deny all;
+        }
+        error_page 418 = @dav_forbidden;
+        if ($ft_dav_forbidden) {
+            return 418;
+        }
+        limit_req zone=ft_dav_per_ip burst=200 nodelay;
+        limit_req_status 429;
+        limit_req_log_level warn;
+
+        proxy_pass http://ft-webdav:5244;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_intercept_errors on;
+        error_page 401 = @dav_unauth;
+        access_log /var/log/nginx/public-audit.log ft_public if=$ft_audit_log;
+
+        proxy_hide_header Server;
+        proxy_hide_header X-Powered-By;
+        proxy_hide_header WWW-Authenticate;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+
+        proxy_send_timeout 3600s;
+        proxy_read_timeout 3600s;
+    }
+
+    location / {
+        limit_req zone=ft_scan_per_ip burst=30 nodelay;
+        limit_req_status 429;
+        limit_req_log_level warn;
+        access_log /var/log/nginx/public-audit.log ft_public if=$ft_audit_log;
+        try_files /__ft_never_exists__ =404;
+    }
+}
