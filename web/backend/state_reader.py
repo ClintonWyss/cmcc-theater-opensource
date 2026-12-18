@@ -19,6 +19,7 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 from lib import ft_env  # noqa: E402
+from web.backend.demo_provider import JOB_DISPLAY_NAMES  # noqa: E402
 from web.backend.exit_codes import describe_exit_code, sanitize_text  # noqa: E402
 
 
@@ -90,6 +91,7 @@ def read_jobs(limit: int = 80) -> dict[str, Any]:
                     {
                         "id": rid,
                         "name": str(name or ""),
+                        "display_name": JOB_DISPLAY_NAMES.get(str(name or ""), str(name or "")),
                         "started_at": float(started or 0),
                         "ended_at": float(ended or 0),
                         "seconds": round(float(secs or 0), 2),
@@ -190,7 +192,7 @@ def read_live_overview() -> dict[str, Any]:
         "strm_publish_paused": (
             {
                 "paused": True,
-                "reason": sanitize_text(paused.get("reason") or paused.get("diff_summary") or "检测到异常批量删除或内容损坏，已熔断自动发布", 300),
+                "reason": sanitize_text(paused.get("reason") or paused.get("diff_summary") or "检测到影片数量异常骤减，系统已自动暂停更新同步并保护现有片库。", 300),
                 "triggered_at": float(paused.get("paused_at") or paused.get("ts") or _file_mtime("strm_publish_paused.json") or time.time()),
                 "recovery_cmd": "python3 scripts/ft_strm_guard.py --accept-rename",
             }
@@ -240,13 +242,13 @@ def read_live_overview() -> dict[str, Any]:
             "mv_endpoint": f"{mv_domain}:{pub_port}",
             "dav_endpoint": f"{dav_domain}:{pub_port}",
             "nodes": [
-                {"id": "pansou", "label": "PanSou / 搜源聚合", "sub": "127.0.0.1:17080", "status": "ok", "metric": "本地环回检索"},
-                {"id": "openlist", "label": "OpenList / 三盘中转", "sub": "139 + 辅助盘 + 115", "status": "ok", "metric": "100 MiB 分片"},
-                {"id": "casx", "label": "CASX + ft-webdav", "sub": "5115 / 5246 (rootless)", "status": "ok" if p0_ok else "warn", "metric": f"{int(strm.get('published_count') or 0)} STRM"},
-                {"id": "nginx", "label": "Nginx 302 免流网关", "sub": f"{mv_domain}:{pub_port}", "status": "ok" if p0_ok else "warn", "metric": f"{p0_latency_ms} ms / Range 206"},
-                {"id": "cdn139", "label": "139 官方 CDN 直连", "sub": "*.cmecloud.cn", "status": "ok" if p0_ok else "warn", "metric": "0 B/s 宽带中转"},
-                {"id": "strm", "label": "双缓冲 STRM + 播放端", "sub": f"{dav_domain}/dav/", "status": "error" if paused else "ok", "metric": "只读 WebDAV"},
-                {"id": "pilot", "label": "隔离侧车 /pilot/", "sub": "ft-net:9011", "status": "ok" if pilot_active else "idle", "metric": "已启用" if pilot_active else "未激活"},
+                {"id": "pansou", "label": "找片搜索引擎", "sub": "本地多渠道聚合", "status": "ok", "metric": "本地搜索在线"},
+                {"id": "openlist", "label": "多网盘自动同步", "sub": "移动云盘为主 + 备用盘", "status": "ok", "metric": "大文件分片上传"},
+                {"id": "casx", "label": "核心片库整理引擎", "sub": "自动转存与生成只读目录", "status": "ok" if p0_ok else "warn", "metric": f"{int(strm.get('published_count') or 0)} 部影片"},
+                {"id": "nginx", "label": "免流直连看片入口", "sub": f"{mv_domain}:{pub_port}", "status": "ok" if p0_ok else "warn", "metric": f"{p0_latency_ms} ms · 检测正常" if p0_ok else "线路待检查"},
+                {"id": "cdn139", "label": "移动云盘官方直连", "sub": "视频直接发往播放器", "status": "ok" if p0_ok else "warn", "metric": "不占家里宽带上传"},
+                {"id": "strm", "label": "只读片库与播放器", "sub": f"{dav_domain}/dav/", "status": "error" if paused else "ok", "metric": "只读防误删目录"},
+                {"id": "pilot", "label": "独立测试播放通道", "sub": "仅限指定测试设备使用", "status": "ok" if pilot_active else "idle", "metric": "已开启" if pilot_active else "当前已关闭"},
             ],
         },
     }
@@ -313,7 +315,7 @@ def read_live_media_pipeline() -> dict[str, Any]:
                         "year": int(meta.get("year") or 2026),
                         "category": str(meta.get("media_type") or "剧集"),
                         "resolution": str(meta.get("resolution") or "4K HDR"),
-                        "source": "139 DIRECT",
+                        "source": "移动云盘直存",
                         "episodes_done": int(meta.get("episodes_done") or 0),
                         "episodes_total": int(meta.get("episodes_total") or 0),
                         "status": "stalled" if status_key == "auto_stalled" else "archived",

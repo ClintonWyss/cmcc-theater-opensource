@@ -143,24 +143,46 @@ export const App: React.FC = () => {
   };
 
   const handleSaveConfig = async (updates: Record<string, string>) => {
-    const res = await api.saveConfig(updates);
-    setToast({
-      action: "config:save",
-      rc: 0,
-      exit_meta: {
+    try {
+      const res = await api.saveConfig(updates);
+      setToast({
+        action: "config:save",
+        action_label: "保存系统设置",
         rc: 0,
-        key: "ok",
-        label: "配置已保存",
-        en_label: "SUCCESS",
-        severity: "emerald",
-        description: "环境变量已安全持久化",
-      },
-      duration_sec: 0.05,
-      stdout: `已更新 ${res.updated.length} 项配置${res.gateway_render_recommended ? "（检测到网关参数变更，请执行 Nginx 渲染）" : ""}`,
-      stderr: "",
-    });
-    await loadAll();
-    return res;
+        exit_meta: {
+          rc: 0,
+          key: "ok",
+          label: "执行成功",
+          en_label: "SUCCESS",
+          severity: "emerald",
+          description: "新的系统设置已安全保存。",
+        },
+        duration_sec: 0.05,
+        stdout: `已保存 ${res.updated.length} 项设置${res.gateway_render_recommended ? "（检测到看片域名或端口有变动，请点击「生成并检查访问配置」）" : ""}`,
+        stderr: "",
+      });
+      await loadAll();
+      return res;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "保存失败，请稍后再试";
+      setToast({
+        action: "config:save",
+        action_label: "保存系统设置",
+        rc: 78,
+        exit_meta: {
+          rc: 78,
+          key: "blocked",
+          label: "当前为只读保护模式",
+          en_label: "SAFETY_BLOCKED",
+          severity: "crimson",
+          description: msg,
+        },
+        duration_sec: 0.02,
+        stdout: "",
+        stderr: msg,
+      });
+      throw err;
+    }
   };
 
   const handleRenderNginx = async () => {
@@ -181,8 +203,8 @@ export const App: React.FC = () => {
 
   if (!session) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-carbon font-mono text-xs text-zinc-500">
-        INITIALIZING CMCC THEATER CONSOLE...
+      <div className="flex min-h-screen items-center justify-center bg-carbon text-xs text-zinc-500">
+        正在加载家庭影院控制中心...
       </div>
     );
   }

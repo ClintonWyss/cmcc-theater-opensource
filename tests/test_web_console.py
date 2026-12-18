@@ -29,9 +29,18 @@ except Exception:
 
 class TestWebConsoleCore(unittest.TestCase):
     def test_six_exit_codes_and_sanitization(self):
-        for code in (0, 1, 2, 75, 78, 124):
+        expected_labels = {
+            0: "执行成功",
+            1: "运行出错",
+            2: "查出待处理项",
+            75: "系统正忙，稍后再试",
+            78: "当前为只读保护模式",
+            124: "运行超时已取消",
+        }
+        for code, expected_label in expected_labels.items():
             meta = exit_codes.describe_exit_code(code)
             self.assertEqual(meta["rc"], code)
+            self.assertEqual(meta["label"], expected_label)
             self.assertIn(meta["severity"], {"emerald", "amber", "crimson"})
             self.assertFalse(exit_codes.EMOJI_RE.search(meta["label"]))
 
@@ -47,7 +56,7 @@ class TestWebConsoleCore(unittest.TestCase):
         self.assertNotIn("A" * 20, cleaned)
         self.assertNotIn("cmecloud.cn", cleaned)
         self.assertFalse(exit_codes.EMOJI_RE.search(cleaned))
-        self.assertIn("[REDACTED]", cleaned)
+        self.assertIn("[已隐藏敏感内容]", cleaned)
 
     def test_demo_provider_contract_50_checks_and_zero_emoji(self):
         demo_provider.reset_demo_state()
@@ -95,11 +104,22 @@ class TestWebConsoleCore(unittest.TestCase):
         ):
             self.assertIn(key, all_items, f"Missing {key} in grouped config")
 
+        # Ensure every config item carries a plain-Chinese label and one-sentence explanation
+        for key, item in all_items.items():
+            self.assertTrue(item.get("label") and item["label"] != key, f"Missing plain-Chinese label for {key}")
+            self.assertTrue(item.get("description"), f"Missing explanation for {key}")
+
         # Secret fields must NEVER return plaintext values
         secret_item = all_items["FT_TMDB_API_KEY"]
         self.assertTrue(secret_item["is_secret"])
         self.assertEqual(secret_item["value"], config_service.MASK_PLACEHOLDER)
         self.assertTrue(secret_item["configured"])
+
+        # Verify Docker hygiene (.dockerignore + Dockerfile PYTHONPATH)
+        self.assertTrue((REPO_ROOT / ".dockerignore").is_file())
+        dockerfile = (REPO_ROOT / "docker" / "web" / "Dockerfile").read_text(encoding="utf-8")
+        self.assertIn("PYTHONPATH=/app", dockerfile)
+        self.assertIn("python3 -m uvicorn", dockerfile)
 
         with self.assertRaises(ValueError):
             config_service.update_config({"FT_UNEXPECTED_INJECTED_KEY": "bad"}, demo_mode=True)

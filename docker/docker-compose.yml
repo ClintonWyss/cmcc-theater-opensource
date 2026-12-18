@@ -269,9 +269,18 @@ services:
       - FT_WEBDAV_URL=http://ft-webdav:5244
       - FT_PANSOU_URL=http://pansou:80
     volumes:
-      # Hardened default: read-only _fill/ telemetry mount (zero 139 API overhead).
-      # To allow controlled script mutations via writer.lock, switch :ro to :rw and mount .env.
+      # ========================================================================
+      # 【安全默认：只读看状态模式】
+      # 默认把 _fill 挂载为 :ro（只读），开箱即可查看运行概览、50 项体检与历史记录，
+      # 防止误点造成片库改动。
+      #
+      # 【如需在网页里直接点播、触发同步或保存系统设置，请按下面 2 步修改】
+      #   第 1 步：把下面第 1 行末尾的 :ro 改成 :rw，并取消第 2 行 .env 挂载前的 # 注释；
+      #   第 2 步：在项目根目录 .env 里填好 FT_WEB_ADMIN_PASSWORD（管理后台登录密码），
+      #            再运行 docker compose -f docker/docker-compose.yml --env-file .env up -d ft-web
+      # ========================================================================
       - ../_fill:/app/_fill:ro
+      # - ../.env:/app/.env:rw
       - ../configs/nginx:/app/configs/nginx:ro
       - ../nginx-public:/app/nginx-public
     healthcheck:

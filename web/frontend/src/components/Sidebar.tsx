@@ -12,10 +12,10 @@ interface Props {
 }
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string; sub: string; icon: LucideIcon }> = [
-  { id: "overview", label: "总览与链路拓扑", sub: "Overview & 302 Mesh", icon: Network },
-  { id: "media", label: "影视任务与海报中心", sub: "Media & Relay Wall", icon: Film },
-  { id: "health", label: "50 项巡检与作业台账", sub: "Health Matrix & Jobs", icon: ShieldCheck },
-  { id: "config", label: "网关与环境配置台", sub: "Env & Nginx Gateway", icon: Sliders },
+  { id: "overview", label: "运行概览", sub: "播放线路状态与额度", icon: Network },
+  { id: "media", label: "影片与追更中心", sub: "海报墙与上传同步", icon: Film },
+  { id: "health", label: "系统 50 项体检", sub: "体检报告与历史记录", icon: ShieldCheck },
+  { id: "config", label: "系统设置与网址配置", sub: "域名、密码与访问配置", icon: Sliders },
 ];
 
 export const Sidebar: React.FC<Props> = ({
@@ -37,10 +37,10 @@ export const Sidebar: React.FC<Props> = ({
         </div>
         <div className="min-w-0">
           <div className="truncate text-[13px] font-semibold tracking-tight text-zinc-100">
-            CMCC Theater
+            移动云盘家庭影院
           </div>
-          <div className="font-mono text-[10px] tracking-wider text-zinc-500">
-            CONTROL DECK v2.0
+          <div className="text-[10px] text-zinc-500">
+            个人片库控制中心
           </div>
         </div>
       </div>
@@ -70,7 +70,7 @@ export const Sidebar: React.FC<Props> = ({
               />
               <div className="min-w-0">
                 <div className="truncate text-[13px] font-medium leading-tight">{item.label}</div>
-                <div className="truncate font-mono text-[10px] text-zinc-500">{item.sub}</div>
+                <div className="mt-0.5 truncate text-[10px] text-zinc-500">{item.sub}</div>
               </div>
             </button>
           );
@@ -79,36 +79,36 @@ export const Sidebar: React.FC<Props> = ({
 
       <div className="space-y-3 border-t border-hairline p-4">
         <div className="space-y-1.5">
-          <div className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-zinc-500">
+          <div className="flex items-center gap-1.5 text-[10px] text-zinc-500">
             <Activity className="h-3 w-3" strokeWidth={1.5} />
-            <span>公网收口端点</span>
+            <span>看片与挂库网址</span>
           </div>
           <div className="space-y-1 rounded border border-hairline bg-carbon px-2.5 py-2 font-mono text-[11px] tabular-nums">
-            <div className="flex items-center justify-between text-zinc-400">
-              <span>302</span>
+            <div className="flex items-center justify-between gap-2 text-zinc-400">
+              <span className="font-sans text-[10px] text-zinc-500">看片</span>
               <span className="truncate text-zinc-200">{mvEndpoint || "mv.example.com:8443"}</span>
             </div>
-            <div className="flex items-center justify-between text-zinc-400">
-              <span>DAV</span>
+            <div className="flex items-center justify-between gap-2 text-zinc-400">
+              <span className="font-sans text-[10px] text-zinc-500">挂库</span>
               <span className="truncate text-zinc-200">{davEndpoint || "dav.example.com:8443"}</span>
             </div>
           </div>
         </div>
 
         <div className="rounded border border-hairline bg-carbon px-2.5 py-2">
-          <div className="mb-1.5 flex items-center justify-between font-mono text-[10px] uppercase tracking-wider text-zinc-500">
-            <span>退出码契约</span>
+          <div className="mb-1.5 flex items-center justify-between text-[10px] text-zinc-500">
+            <span>网页操作权限</span>
             <span className={writesEnabled ? "text-emerald-400" : "text-amber-400"}>
-              {writesEnabled ? "RW READY" : "RO LOCKED"}
+              {writesEnabled ? "允许操作" : "只读保护"}
             </span>
           </div>
-          <div className="grid grid-cols-3 gap-1 font-mono text-[10px] tabular-nums">
-            <span className="text-emerald-400">0 成功</span>
-            <span className="text-amber-400">2 发现</span>
-            <span className="text-amber-400">75 锁忙</span>
-            <span className="text-red-400">1 失败</span>
-            <span className="text-red-400">78 门禁</span>
-            <span className="text-red-400">124 超时</span>
+          <div className="grid grid-cols-2 gap-1 text-[10px]">
+            <span className="text-emerald-400">执行成功</span>
+            <span className="text-amber-400">查出待处理项</span>
+            <span className="text-amber-400">系统正忙</span>
+            <span className="text-red-400">运行出错</span>
+            <span className="text-red-400">只读保护模式</span>
+            <span className="text-red-400">运行超时</span>
           </div>
         </div>
       </div>

@@ -5,27 +5,37 @@ interface ApiGaugeProps {
   budget: OverviewData["api139_budget"];
 }
 
+const CALLER_LABEL_MAP: Record<string, string> = {
+  watchdog: "追更剧集检查",
+  snapshot139: "云盘目录核对",
+  multisrc: "失效片源换源",
+  dl302_probe: "播放线路抽测",
+  relay_upload: "影片上传校验",
+};
+
 export const ApiBudgetChart: React.FC<ApiGaugeProps> = ({ budget }) => {
-  const pct = Math.min(100, Math.max(0, budget.percent));
+  const usedPct = Math.min(100, Math.max(0, budget.percent));
+  const remainPct = Math.max(0, 100 - usedPct);
+  const remainCalls = Math.max(0, budget.limit - budget.used);
   const r = 42;
   const circ = 2 * Math.PI * r;
-  const dash = circ * (pct / 100);
-  const strokeColor = pct >= 90 ? "#EF4444" : pct >= 70 ? "#F59E0B" : "#10B981";
+  const dash = circ * (remainPct / 100);
+  const strokeColor = usedPct >= 90 ? "#EF4444" : usedPct >= 70 ? "#F59E0B" : "#10B981";
 
   const callers = Object.entries(budget.by_caller || {}).sort((a, b) => b[1] - a[1]);
   const maxHourly = Math.max(1, ...budget.hourly_series.map((h) => h.calls));
 
   return (
     <div className="rounded-lg border border-hairline bg-surface-1 p-4">
-      <div className="mb-3 flex items-center justify-between">
+      <div className="mb-3 flex items-center justify-between gap-2">
         <div>
-          <h3 className="text-sm font-semibold text-zinc-100">139 API 日配额与调用分布</h3>
+          <h3 className="text-sm font-semibold text-zinc-100">今日云盘剩余调用额度</h3>
           <p className="mt-0.5 text-xs text-zinc-500">
-            只读 _fill/api139_budget.json（70% 降频至 20m / 100% 降频至 45m）
+            只看本地统计、绝不额外耗额度（用超 70% 自动放慢刷新防限流）
           </p>
         </div>
-        <span className="rounded border border-hairline bg-carbon px-2 py-0.5 font-mono text-[11px] text-zinc-400 tabular-nums">
-          SOFT CAP {budget.limit.toLocaleString()}
+        <span className="shrink-0 rounded border border-hairline bg-carbon px-2 py-0.5 font-mono text-[11px] text-zinc-300 tabular-nums">
+          上限 {budget.limit.toLocaleString()} 次/天
         </span>
       </div>
 
@@ -50,21 +60,21 @@ export const ApiBudgetChart: React.FC<ApiGaugeProps> = ({ budget }) => {
               y="52"
               textAnchor="middle"
               fill="#F4F4F5"
-              fontSize="17"
+              fontSize="16"
               fontWeight="600"
               fontFamily="JetBrains Mono, monospace"
             >
-              {pct.toFixed(1)}%
+              {remainPct.toFixed(1)}%
             </text>
             <text
               x="55"
               y="68"
               textAnchor="middle"
-              fill="#71717A"
-              fontSize="9.5"
-              fontFamily="JetBrains Mono, monospace"
+              fill="#A1A1AA"
+              fontSize="9"
+              fontFamily="Inter, PingFang SC, sans-serif"
             >
-              {budget.used.toLocaleString()} CALLS
+              剩余 {remainCalls.toLocaleString()} 次
             </text>
           </svg>
         </div>
@@ -75,12 +85,13 @@ export const ApiBudgetChart: React.FC<ApiGaugeProps> = ({ budget }) => {
             {callers.length > 0 ? (
               callers.slice(0, 5).map(([caller, count]) => {
                 const share = budget.used > 0 ? (count / budget.used) * 100 : 0;
+                const displayCaller = CALLER_LABEL_MAP[caller] || caller;
                 return (
                   <div key={caller} className="space-y-1">
-                    <div className="flex items-center justify-between font-mono text-[11px] tabular-nums">
-                      <span className="text-zinc-300">{caller}</span>
-                      <span className="text-zinc-400">
-                        {count.toLocaleString()} ({share.toFixed(0)}%)
+                    <div className="flex items-center justify-between text-[11px] tabular-nums">
+                      <span className="text-zinc-300">{displayCaller}</span>
+                      <span className="font-mono text-zinc-400">
+                        {count.toLocaleString()} 次 ({share.toFixed(0)}%)
                       </span>
                     </div>
                     <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-900">
@@ -93,17 +104,17 @@ export const ApiBudgetChart: React.FC<ApiGaugeProps> = ({ budget }) => {
                 );
               })
             ) : (
-              <div className="rounded border border-hairline bg-carbon px-3 py-4 text-center font-mono text-xs text-zinc-500">
-                暂无按调用方细分统计
+              <div className="rounded border border-hairline bg-carbon px-3 py-4 text-center text-xs text-zinc-500">
+                今日暂无调用消耗明细
               </div>
             )}
           </div>
 
           {budget.hourly_series.length > 0 && (
             <div>
-              <div className="mb-1 flex items-center justify-between font-mono text-[10px] text-zinc-500">
-                <span>24H HOURLY CALL VELOCITY</span>
-                <span>PEAK {maxHourly}/h</span>
+              <div className="mb-1 flex items-center justify-between text-[10px] text-zinc-500">
+                <span>近 24 小时每小时调用次数</span>
+                <span className="font-mono tabular-nums">峰值 {maxHourly} 次/小时</span>
               </div>
               <svg viewBox="0 0 360 40" className="h-9 w-full">
                 {budget.hourly_series.map((pt, idx) => {
@@ -148,22 +159,22 @@ export const JobsTrendChart: React.FC<JobsTrendProps> = ({ hourly, summary }) =>
     .join(" ");
 
   return (
-    <div className="rounded-lg border border-hairline bg-surface-1 p-5">
-      <div className="mb-4 flex items-center justify-between">
+    <div className="rounded-lg border border-hairline bg-surface-1 p-4">
+      <div className="mb-3 flex items-center justify-between gap-2">
         <div>
-          <h3 className="text-sm font-semibold text-zinc-100">24h 作业成功率与耗时分布</h3>
+          <h3 className="text-sm font-semibold text-zinc-100">近 24 小时自动任务运行情况</h3>
           <p className="mt-0.5 text-xs text-zinc-500">
-            只读 _fill/jobs.db 调度台账（区分 RC 0 成功 / RC 2 审计发现项 / RC 1,124 异常）
+            汇总过去一天自动维护与追更结果，区分正常、待处理提醒与异常
           </p>
         </div>
-        <div className="flex items-center gap-3 font-mono text-[11px] tabular-nums">
-          <span className="text-emerald-400">{summary.success_rate.toFixed(1)}% HEALTHY</span>
-          <span className="text-zinc-500">{summary.total} RUNS</span>
+        <div className="flex shrink-0 items-center gap-2.5 font-mono text-[11px] tabular-nums">
+          <span className="text-emerald-400">{summary.success_rate.toFixed(1)}% 正常</span>
+          <span className="text-zinc-500">共 {summary.total} 次</span>
         </div>
       </div>
 
       <div className="rounded-md border border-hairline bg-carbon p-3">
-        <svg viewBox="0 0 560 144" className="h-36 w-full" role="img" aria-label="24小时作业成功率与耗时分布图">
+        <svg viewBox="0 0 560 140" className="h-32 w-full" role="img" aria-label="近 24 小时自动任务运行趋势图">
           {[32, 72, 112].map((y) => (
             <line key={y} x1="16" y1={y} x2="544" y2={y} stroke="#18181B" strokeWidth="1" />
           ))}
@@ -172,10 +183,10 @@ export const JobsTrendChart: React.FC<JobsTrendProps> = ({ hourly, summary }) =>
             const slotW = 528 / Math.max(1, hourly.length);
             const x = 16 + i * slotW + 3;
             const w = Math.max(6, slotW - 6);
-            const okH = (h.ok / maxBar) * 84;
-            const findH = (h.finding / maxBar) * 84;
-            const errH = (h.error / maxBar) * 84;
-            const base = 116;
+            const okH = (h.ok / maxBar) * 82;
+            const findH = (h.finding / maxBar) * 82;
+            const errH = (h.error / maxBar) * 82;
+            const base = 114;
 
             return (
               <g key={`${h.hour}-${i}`}>
@@ -207,7 +218,7 @@ export const JobsTrendChart: React.FC<JobsTrendProps> = ({ hourly, summary }) =>
                 {i % 4 === 0 && (
                   <text
                     x={x + w / 2}
-                    y="134"
+                    y="132"
                     textAnchor="middle"
                     fill="#52525B"
                     fontSize="9"
@@ -232,22 +243,22 @@ export const JobsTrendChart: React.FC<JobsTrendProps> = ({ hourly, summary }) =>
         </svg>
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-zinc-400 tabular-nums">
+      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400 tabular-nums">
         <div className="flex items-center gap-4">
           <span className="inline-flex items-center gap-1.5">
             <span className="h-2 w-2 rounded-sm bg-emerald-500/70" />
-            <span>成功 ({summary.ok})</span>
+            <span>执行成功 ({summary.ok})</span>
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="h-2 w-2 rounded-sm bg-amber-500/85" />
-            <span>发现项 ({summary.finding})</span>
+            <span>查出待处理项 ({summary.finding})</span>
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="h-2 w-2 rounded-sm bg-red-500/90" />
-            <span>故障/超时 ({summary.failed + summary.timeout})</span>
+            <span>出错或超时 ({summary.failed + summary.timeout})</span>
           </span>
         </div>
-        <span className="text-zinc-500">白线：平均耗时（峰值 {maxSec.toFixed(0)}s）</span>
+        <span className="font-mono text-zinc-500">白线：平均耗时（最长 {maxSec.toFixed(0)} 秒）</span>
       </div>
     </div>
   );

@@ -4,7 +4,7 @@ import type { ExitCodeMeta } from "../types";
 interface Props {
   meta?: ExitCodeMeta;
   rc?: number;
-  compact?: boolean;
+  showCode?: boolean;
 }
 
 const STYLE_MAP: Record<string, { border: string; bg: string; text: string; dot: string }> = {
@@ -34,22 +34,44 @@ const STYLE_MAP: Record<string, { border: string; bg: string; text: string; dot:
   },
 };
 
-export const ExitCodeBadge: React.FC<Props> = ({ meta, rc, compact = false }) => {
+function fallbackLabel(code: number): string {
+  switch (code) {
+    case 0:
+      return "执行成功";
+    case 1:
+      return "运行出错";
+    case 2:
+      return "查出待处理项";
+    case 75:
+      return "系统正忙，稍后再试";
+    case 78:
+      return "当前为只读保护模式";
+    case 124:
+      return "运行超时已取消";
+    default:
+      return "运行出错";
+  }
+}
+
+export const ExitCodeBadge: React.FC<Props> = ({ meta, rc, showCode = false }) => {
   const code = meta?.rc ?? rc ?? -1;
   const severity =
     meta?.severity ??
     (code === 0 ? "emerald" : code === 2 || code === 75 ? "amber" : code < 0 ? "zinc" : "crimson");
-  const label = meta?.label ?? (code === 0 ? "成功" : code === 2 ? "发现项" : code === 75 ? "锁忙" : code === 78 ? "门禁阻断" : code === 124 ? "超时" : "失败");
+  const label = meta?.label ?? fallbackLabel(code);
   const s = STYLE_MAP[severity] || STYLE_MAP.zinc;
 
   return (
     <span
-      title={meta?.description || `Exit Code ${code}`}
-      className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums ${s.border} ${s.bg} ${s.text}`}
+      data-rc={code}
+      title={meta?.description ? `${meta.description}（状态码 ${code}）` : `状态码 ${code}`}
+      className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-[11px] font-medium ${s.border} ${s.bg} ${s.text}`}
     >
-      <span className={`h-1.5 w-1.5 rounded-full ${s.dot}`} />
-      <span>RC {code}</span>
-      {!compact && <span className="font-sans text-[11px] opacity-90">{label}</span>}
+      <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${s.dot}`} />
+      <span>{label}</span>
+      {showCode && code >= 0 && (
+        <span className="font-mono text-[10px] opacity-65 tabular-nums">({code})</span>
+      )}
     </span>
   );
 };

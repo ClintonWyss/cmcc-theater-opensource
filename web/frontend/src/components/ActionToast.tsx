@@ -14,22 +14,25 @@ export const ActionToast: React.FC<Props> = ({ result, onDismiss }) => {
   return (
     <div
       data-testid="action-toast"
+      data-rc={result.rc}
       className="fixed bottom-5 right-5 z-50 w-full max-w-md rounded-lg border border-zinc-700 bg-surface-1 p-4"
     >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
             <ExitCodeBadge meta={result.exit_meta} />
-            <span className="font-mono text-xs font-medium text-zinc-200">{result.action}</span>
+            <span className="text-xs font-medium text-zinc-200">
+              {result.action_label || result.action}
+            </span>
             <span className="font-mono text-[11px] text-zinc-500 tabular-nums">
-              {result.duration_sec.toFixed(2)}s
+              耗时 {result.duration_sec.toFixed(2)} 秒
             </span>
           </div>
           {result.stdout && (
             <p className="text-xs leading-relaxed text-zinc-300">{result.stdout}</p>
           )}
           {result.stderr && (
-            <p className="font-mono text-[11px] leading-relaxed text-red-300">{result.stderr}</p>
+            <p className="text-xs leading-relaxed text-red-300">{result.stderr}</p>
           )}
         </div>
         <button

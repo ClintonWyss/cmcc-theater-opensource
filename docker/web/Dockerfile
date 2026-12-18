@@ -9,7 +9,13 @@ WORKDIR /build/web/frontend
 COPY web/frontend/package.json web/frontend/package-lock.json* ./
 RUN npm ci --no-audit --no-fund || npm install --no-audit --no-fund
 
-COPY web/frontend/ ./
+# Copy only frontend source & build configs (never host node_modules or dist)
+COPY web/frontend/index.html \
+     web/frontend/tsconfig.json \
+     web/frontend/vite.config.ts \
+     web/frontend/tailwind.config.ts \
+     web/frontend/postcss.config.js ./
+COPY web/frontend/src/ ./src/
 RUN npm run build
 
 
@@ -17,6 +23,7 @@ FROM python:3.12-slim AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONUTF8=1 \
+    PYTHONPATH=/app \
     FT_BASE_DIR=/app \
     FT_WEB_PORT=8080 \
     FT_WEB_BIND_HOST=0.0.0.0
@@ -48,4 +55,4 @@ EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
     CMD python3 -c "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.environ.get(\"FT_WEB_PORT\", \"8080\")}/api/health', timeout=4)"
 
-CMD ["sh", "-c", "exec uvicorn web.backend.main:app --host ${FT_WEB_BIND_HOST:-0.0.0.0} --port ${FT_WEB_PORT:-8080} --no-access-log"]
+CMD ["sh", "-c", "exec python3 -m uvicorn web.backend.main:app --host ${FT_WEB_BIND_HOST:-0.0.0.0} --port ${FT_WEB_PORT:-8080} --no-access-log"]

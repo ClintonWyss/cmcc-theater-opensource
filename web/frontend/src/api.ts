@@ -103,10 +103,10 @@ export function formatDateTime(ts: number): string {
 }
 
 export function formatRelativeAge(ts: number): string {
-  if (!ts) return "无记录";
+  if (!ts) return "暂无记录";
   const diff = Math.max(0, Math.floor(Date.now() / 1000 - ts));
-  if (diff < 60) return `${diff}s 前`;
-  if (diff < 3600) return `${Math.floor(diff / 60)}m 前`;
-  if (diff < 86400) return `${(diff / 3600).toFixed(1)}h 前`;
-  return `${(diff / 86400).toFixed(1)}d 前`;
+  if (diff < 60) return `${diff} 秒前`;
+  if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
+  if (diff < 86400) return `${(diff / 3600).toFixed(1)} 小时前`;
+  return `${(diff / 86400).toFixed(1)} 天前`;
 }

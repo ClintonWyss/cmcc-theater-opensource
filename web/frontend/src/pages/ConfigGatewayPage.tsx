@@ -69,19 +69,28 @@ export const ConfigGatewayPage: React.FC<Props> = ({
   const currentGroup = data.groups.find((g) => g.id === activeGroup) || data.groups[0];
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
+      {!writesEnabled && (
+        <div className="flex items-center gap-2.5 rounded-lg border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+          <Lock className="h-4 w-4 shrink-0 text-amber-400" strokeWidth={1.5} />
+          <span>
+            当前处于安全只读模式，只能查看不能修改。如需在网页里保存设置或生成访问配置，请按说明把挂载权限改成可读写并设置管理后台登录密码。
+          </span>
+        </div>
+      )}
+
       {/* Top Gateway Render & Security Banner */}
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-hairline bg-surface-1 p-5">
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-hairline bg-surface-1 p-4">
         <div>
           <div className="flex items-center gap-2">
             <ShieldCheck className="h-4 w-4 text-emerald-400" strokeWidth={1.5} />
             <h2 className="text-sm font-semibold text-zinc-100">
-              环境变量与免流网关配置台 (scripts/lib/ft_env.py)
+              系统设置与网址配置
             </h2>
           </div>
           <p className="mt-1 text-xs text-zinc-500">
-            所有密钥字段默认以掩码展示，后端永不明文回传已保存口令与 Token；配置源{" "}
-            <span className="font-mono text-zinc-400">{data.source}</span>
+            所有密码和密钥会自动隐藏保护，保存后网页不会再次明文显示 · 当前配置来源：
+            <span className="text-zinc-400">{data.source}</span>
           </p>
         </div>
 
@@ -94,7 +103,7 @@ export const ConfigGatewayPage: React.FC<Props> = ({
             className="inline-flex items-center gap-1.5 rounded-md border border-zinc-600 bg-zinc-100 px-3.5 py-2 text-xs font-medium text-zinc-950 transition hover:bg-white disabled:opacity-40"
           >
             <Save className="h-3.5 w-3.5" strokeWidth={1.75} />
-            <span>{saving ? "保存中..." : `保存变更 (${dirtyKeys.size})`}</span>
+            <span>{saving ? "保存中..." : `保存修改 (${dirtyKeys.size})`}</span>
           </button>
 
           <button
@@ -109,13 +118,13 @@ export const ConfigGatewayPage: React.FC<Props> = ({
             }`}
           >
             <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} />
-            <span>渲染 Nginx 网关并校验语法</span>
+            <span>生成并检查访问配置</span>
           </button>
         </div>
       </div>
 
       {/* Group Tabs + Config Form */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         <div className="space-y-1.5 lg:col-span-3">
           {data.groups.map((grp) => {
             const active = grp.id === currentGroup?.id;
@@ -135,14 +144,14 @@ export const ConfigGatewayPage: React.FC<Props> = ({
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-medium">{grp.title}</span>
                   <span className="font-mono text-[10px] text-zinc-500 tabular-nums">
-                    {grp.items.length}
+                    {grp.items.length} 项
                   </span>
                 </div>
                 <span className="mt-1 line-clamp-1 text-[11px] text-zinc-500">{grp.subtitle}</span>
                 {secretCnt > 0 && (
-                  <span className="mt-1.5 inline-flex items-center gap-1 font-mono text-[10px] text-zinc-500">
+                  <span className="mt-1.5 inline-flex items-center gap-1 text-[10px] text-zinc-500">
                     <Lock className="h-2.5 w-2.5" strokeWidth={1.5} />
-                    <span>{secretCnt} 项掩码凭据</span>
+                    <span>含 {secretCnt} 项隐藏保护密码</span>
                   </span>
                 )}
               </button>
@@ -151,19 +160,19 @@ export const ConfigGatewayPage: React.FC<Props> = ({
         </div>
 
         <div className="space-y-4 lg:col-span-9">
-          {/* Nginx Rendered Directives Preview — elevated above form when rendered */}
+          {/* Access Configuration Generation & Check Output */}
           <div className="rounded-lg border border-hairline bg-surface-1 p-4">
             <div className="mb-2.5 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <FileCode2 className="h-4 w-4 text-zinc-400" strokeWidth={1.5} />
                 <h3 className="text-sm font-semibold text-zinc-100">
-                  公网免流网关渲染与语法校验输出 (configs/nginx/render-nginx.sh)
+                  外网访问配置生成与检查结果
                 </h3>
               </div>
               {renderResult?.validation && (
                 <span
                   data-testid="nginx-validation-status"
-                  className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono text-[11px] ${
+                  className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium ${
                     renderResult.validation.syntax_ok
                       ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
                       : "border-red-500/35 bg-red-500/10 text-red-300"
@@ -172,23 +181,33 @@ export const ConfigGatewayPage: React.FC<Props> = ({
                   <Check className="h-3 w-3" strokeWidth={1.75} />
                   <span>
                     {renderResult.validation.syntax_ok
-                      ? `SYNTAX OK · ${renderResult.validation.rendered_bytes} B`
-                      : "VALIDATION FAILED"}
+                      ? `检查通过 · ${renderResult.validation.rendered_bytes} 字节`
+                      : "检查未通过，请核对域名或端口"}
                   </span>
                 </span>
               )}
             </div>
 
             {renderResult?.validation ? (
-              <pre
-                data-testid="nginx-preview-output"
-                className="max-h-44 overflow-auto rounded-md border border-hairline bg-carbon p-3 font-mono text-[11px] leading-relaxed text-zinc-300"
-              >
-                {renderResult.validation.directives_preview.join("\n")}
-              </pre>
+              <div className="space-y-2.5">
+                <p className="text-xs text-zinc-300">
+                  已按照当前填写的看片域名、端口和播放器只读账号重新生成访问规则，全部参数检查完整无遗漏。
+                </p>
+                <details open className="rounded-md border border-hairline bg-carbon p-2.5">
+                  <summary className="cursor-pointer text-[11px] font-medium text-zinc-400">
+                    查看技术详情（生成的网关配置摘要）
+                  </summary>
+                  <pre
+                    data-testid="nginx-preview-output"
+                    className="mt-2 max-h-24 overflow-auto border-t border-hairline pt-2 font-mono text-[11px] leading-relaxed text-zinc-300"
+                  >
+                    {renderResult.validation.directives_preview.join("\n")}
+                  </pre>
+                </details>
+              </div>
             ) : (
-              <div className="rounded-md border border-hairline bg-carbon px-3.5 py-2.5 font-mono text-[11px] text-zinc-500">
-                点击右上角「渲染 Nginx 网关并校验语法」，将自动依据当前域名、端口与只读 WebDAV 账号重新生成 mv-public-only.conf 并核验零未解析占位符。
+              <div className="rounded-md border border-hairline bg-carbon px-3.5 py-2.5 text-xs text-zinc-500">
+                改完看片域名、外网端口或播放器只读账号后，点击右上角「生成并检查访问配置」，系统会自动刷新外网规则并核对有没有漏填项。
               </div>
             )}
           </div>
@@ -208,33 +227,42 @@ export const ConfigGatewayPage: React.FC<Props> = ({
                       key={item.key}
                       className="grid grid-cols-1 items-center gap-2 rounded-md border border-hairline bg-carbon px-3 py-2.5 sm:grid-cols-12"
                     >
-                      <div className="sm:col-span-5">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-xs font-medium text-zinc-200">
+                      <div className="sm:col-span-6">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-medium text-zinc-100">
+                            {item.label || item.key}
+                          </span>
+                          <span className="font-mono text-[10px] text-zinc-600">
                             {item.key}
                           </span>
                           {item.is_secret && (
-                            <span className="inline-flex items-center gap-1 rounded border border-zinc-700 bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+                            <span className="inline-flex items-center gap-1 rounded border border-zinc-700 bg-surface-2 px-1.5 py-0.5 text-[10px] text-zinc-400">
                               <KeyRound className="h-2.5 w-2.5" strokeWidth={1.5} />
-                              <span>{item.configured ? item.hint : "未配置"}</span>
+                              <span>{item.configured ? item.hint : "未设置"}</span>
                             </span>
                           )}
                           {isDirty && (
-                            <span className="h-1.5 w-1.5 rounded-full bg-amber-400" title="已修改未保存" />
+                            <span className="h-1.5 w-1.5 rounded-full bg-amber-400" title="已修改，点击保存生效" />
                           )}
                         </div>
                         {item.description && (
-                          <div className="mt-0.5 line-clamp-1 text-[11px] text-zinc-500">{item.description}</div>
+                          <div className="mt-1 text-[11px] leading-relaxed text-zinc-500">
+                            {item.description}
+                          </div>
                         )}
                       </div>
 
-                      <div className="sm:col-span-7">
+                      <div className="sm:col-span-6">
                         <input
                           type={item.is_secret ? "password" : "text"}
                           data-testid={`cfg-input-${item.key}`}
                           value={draft[item.key] ?? ""}
                           onChange={(e) => handleChange(item.key, e.target.value)}
-                          placeholder={item.is_secret ? "输入新密钥以覆写（留空或保持掩码则不变）" : item.default || "未设置"}
+                          placeholder={
+                            item.is_secret
+                              ? "输入新密码或密钥以更新（留空或保持黑点则不改）"
+                              : item.default || "未填写（可按需留空）"
+                          }
                           disabled={!writesEnabled}
                           className="w-full rounded border border-hairline bg-surface-1 px-3 py-1.5 font-mono text-xs text-zinc-100 placeholder-zinc-600 outline-none transition focus:border-zinc-500 disabled:opacity-50"
                         />

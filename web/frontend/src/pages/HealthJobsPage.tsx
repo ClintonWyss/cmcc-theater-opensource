@@ -12,11 +12,18 @@ interface Props {
 }
 
 const DOMAIN_META: Array<{ id: HealthCheckItem["category"]; label: string; desc: string }> = [
-  { id: "core", label: "Core 基础设施与存储", desc: "容器、SQLite、STRM、磁盘与灾备" },
-  { id: "library", label: "Library 片库与元数据", desc: "去重、断更、命名、占位与字幕" },
-  { id: "ops", label: "Ops 运维与公网防线", desc: "台账、熔断、封禁、侧车与日志" },
-  { id: "platform", label: "Platform 139 与播控链路", desc: "令牌、配额、WebDAV、IPv6 与 PanSou" },
+  { id: "core", label: "基础服务", desc: "核心容器、片库目录、硬盘空间与加密备份" },
+  { id: "library", label: "影片库", desc: "重复片排查、缺集检查、命名整理与字幕" },
+  { id: "ops", label: "自动任务", desc: "定时任务、防误删保护、扫描拦截与日志" },
+  { id: "platform", label: "运行环境", desc: "云盘登录态、额度、看片线路、网络与搜源" },
 ];
+
+const TIER_TEXT: Record<string, string> = {
+  OK: "正常",
+  P2: "提醒",
+  P1: "注意",
+  P0: "故障",
+};
 
 export const HealthJobsPage: React.FC<Props> = ({ data, busyAction, onRunHealthcheck }) => {
   const [levelFilter, setLevelFilter] = useState<"all" | "ok" | "warn" | "err">("all");
@@ -35,11 +42,11 @@ export const HealthJobsPage: React.FC<Props> = ({ data, busyAction, onRunHealthc
             <div className="flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-emerald-400" strokeWidth={1.5} />
               <h2 className="text-sm font-semibold text-zinc-100">
-                50 项模块化健康巡检矩阵 (nas_alert_state.json)
+                系统 50 项体检
               </h2>
             </div>
-            <p className="mt-0.5 font-mono text-[11px] text-zinc-500 tabular-nums">
-              TOTAL {data.counts.total} · OK {data.counts.ok} · WARN/P2 {data.counts.warn} · ERR {data.counts.err}
+            <p className="mt-0.5 text-xs text-zinc-500 tabular-nums">
+              共 {data.counts.total} 项检查 · 正常 {data.counts.ok} 项 · 有提醒 {data.counts.warn} 项 · 故障 {data.counts.err} 项
             </p>
           </div>
 
@@ -48,7 +55,7 @@ export const HealthJobsPage: React.FC<Props> = ({ data, busyAction, onRunHealthc
               [
                 ["all", `全部 (${data.counts.total})`],
                 ["ok", `正常 (${data.counts.ok})`],
-                ["warn", `关注/P2 (${data.counts.warn})`],
+                ["warn", `有提醒 (${data.counts.warn})`],
                 ["err", `故障 (${data.counts.err})`],
               ] as const
             ).map(([id, lbl]) => (
@@ -57,7 +64,7 @@ export const HealthJobsPage: React.FC<Props> = ({ data, busyAction, onRunHealthc
                 type="button"
                 data-testid={`health-filter-${id}`}
                 onClick={() => setLevelFilter(id)}
-                className={`rounded border px-2.5 py-1 font-mono text-[11px] tabular-nums transition ${
+                className={`rounded border px-2.5 py-1 text-xs tabular-nums transition ${
                   levelFilter === id
                     ? "border-zinc-600 bg-surface-2 text-zinc-100"
                     : "border-hairline bg-carbon text-zinc-400 hover:text-zinc-200"
@@ -75,7 +82,7 @@ export const HealthJobsPage: React.FC<Props> = ({ data, busyAction, onRunHealthc
               className="inline-flex items-center gap-1.5 rounded border border-emerald-500/35 bg-emerald-500/15 px-3 py-1 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/25 disabled:opacity-45"
             >
               <Play className="h-3 w-3" strokeWidth={1.75} />
-              <span>执行 ft_healthcheck --json</span>
+              <span>立即全面体检</span>
             </button>
           </div>
         </div>
@@ -96,13 +103,13 @@ export const HealthJobsPage: React.FC<Props> = ({ data, busyAction, onRunHealthc
                     <span className="hidden text-[11px] text-zinc-500 xl:inline">{dom.desc}</span>
                   </div>
                   <span className="font-mono text-[11px] text-zinc-400 tabular-nums">
-                    {okCnt}/{items.length} OK
+                    {okCnt}/{items.length} 正常
                   </span>
                 </div>
 
                 {items.length === 0 ? (
-                  <div className="py-3 text-center font-mono text-[11px] text-zinc-600">
-                    当前筛选条件下无匹配巡检项
+                  <div className="py-3 text-center text-xs text-zinc-600">
+                    当前筛选条件下没有对应的体检项
                   </div>
                 ) : (
                   <div className="grid max-h-[168px] grid-cols-1 gap-1 overflow-y-auto pr-1 sm:grid-cols-2">
@@ -133,7 +140,7 @@ export const HealthJobsPage: React.FC<Props> = ({ data, busyAction, onRunHealthc
                             <span className="truncate text-[11px] text-zinc-200">{chk.item}</span>
                           </div>
                           <span
-                            className={`shrink-0 font-mono text-[9.5px] ${
+                            className={`shrink-0 text-[10px] ${
                               chk.tier === "OK"
                                 ? "text-emerald-400/90"
                                 : chk.tier === "P2"
@@ -141,7 +148,7 @@ export const HealthJobsPage: React.FC<Props> = ({ data, busyAction, onRunHealthc
                                   : "text-red-300"
                             }`}
                           >
-                            {chk.tier}
+                            {TIER_TEXT[chk.tier] || chk.tier}
                           </span>
                         </div>
                       );
@@ -154,29 +161,29 @@ export const HealthJobsPage: React.FC<Props> = ({ data, busyAction, onRunHealthc
         </div>
       </div>
 
-      {/* jobs.db Execution Ledger */}
+      {/* Historical execution ledger */}
       <div className="rounded-lg border border-hairline bg-surface-1 p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Terminal className="h-4 w-4 text-zinc-400" strokeWidth={1.5} />
-            <h3 className="text-sm font-semibold text-zinc-100">作业历史台账 (_fill/jobs.db)</h3>
+            <h3 className="text-sm font-semibold text-zinc-100">历史运行记录</h3>
           </div>
-          <span className="font-mono text-[11px] text-zinc-500">
-            点击任意作业行展开脱敏 err_tail 详情抽屉
+          <span className="text-xs text-zinc-500">
+            点击任意一行，可在右侧展开错误摘要与详细说明
           </span>
         </div>
 
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left text-xs">
             <thead>
-              <tr className="border-b border-hairline font-mono text-[10px] uppercase tracking-wider text-zinc-500">
-                <th className="py-2.5 pr-4">RUN ID</th>
-                <th className="py-2.5 pr-4">作业名称</th>
-                <th className="py-2.5 pr-4">结束时间</th>
-                <th className="py-2.5 pr-4">耗时</th>
-                <th className="py-2.5 pr-4">退出码语义</th>
-                <th className="py-2.5 pr-4">输出 / err_tail 摘要</th>
-                <th className="py-2.5 text-right">详情</th>
+              <tr className="border-b border-hairline text-[11px] text-zinc-500">
+                <th className="py-2.5 pr-4 font-normal">编号</th>
+                <th className="py-2.5 pr-4 font-normal">任务名称</th>
+                <th className="py-2.5 pr-4 font-normal">完成时间</th>
+                <th className="py-2.5 pr-4 font-normal">耗时</th>
+                <th className="py-2.5 pr-4 font-normal">运行结果</th>
+                <th className="py-2.5 pr-4 font-normal">错误摘要 / 备注</th>
+                <th className="py-2.5 text-right font-normal">详情</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-hairline/70">
@@ -184,21 +191,24 @@ export const HealthJobsPage: React.FC<Props> = ({ data, busyAction, onRunHealthc
                 <tr
                   key={job.id}
                   data-testid={`job-row-${job.id}`}
+                  data-rc={job.rc}
                   onClick={() => setSelectedJob(job)}
                   className="cursor-pointer transition hover:bg-surface-2/60"
                 >
                   <td className="py-2.5 pr-4 font-mono text-zinc-500 tabular-nums">#{job.id}</td>
-                  <td className="py-2.5 pr-4 font-mono font-medium text-zinc-200">{job.name}</td>
+                  <td className="py-2.5 pr-4 font-medium text-zinc-200">
+                    {job.display_name || job.name}
+                  </td>
                   <td className="py-2.5 pr-4 font-mono text-zinc-400 tabular-nums">
                     {formatTimeShort(job.ended_at)}
                   </td>
                   <td className="py-2.5 pr-4 font-mono text-zinc-300 tabular-nums">
-                    {job.seconds.toFixed(2)}s
+                    {job.seconds.toFixed(2)} 秒
                   </td>
                   <td className="py-2.5 pr-4">
                     <ExitCodeBadge meta={job.exit_meta} />
                   </td>
-                  <td className="max-w-xs truncate py-2.5 pr-4 font-mono text-[11px] text-zinc-500">
+                  <td className="max-w-xs truncate py-2.5 pr-4 text-[11px] text-zinc-500">
                     {job.err_tail || "—"}
                   </td>
                   <td className="py-2.5 text-right text-zinc-500">

@@ -1,4 +1,7 @@
-"""Unified 6-code exit semantics & output sanitization per docs/SYSTEM_CONTRACT.md."""
+"""Unified 6-code exit semantics & output sanitization per docs/SYSTEM_CONTRACT.md.
+
+All user-facing labels and descriptions use plain, non-jargon Chinese with zero Emojis.
+"""
 from __future__ import annotations
 
 import re
@@ -32,45 +35,45 @@ SENSITIVE_RE = re.compile(
 EXIT_CODE_CATALOG: dict[int, dict[str, str]] = {
     0: {
         "key": "ok",
-        "label": "成功",
+        "label": "执行成功",
         "en_label": "SUCCESS",
         "severity": "emerald",
-        "description": "执行成功且无异常发现项",
+        "description": "任务已顺利完成，没有发现异常问题。",
     },
     1: {
         "key": "failed",
-        "label": "执行失败",
+        "label": "运行出错",
         "en_label": "ERROR",
         "severity": "crimson",
-        "description": "脚本运行异常或未捕获错误，请展开 err_tail 排查",
+        "description": "任务运行过程中遇到错误，请查看下方错误摘要排查原因。",
     },
     2: {
         "key": "finding",
-        "label": "审计发现项",
+        "label": "查出待处理项",
         "en_label": "FINDING",
         "severity": "amber",
-        "description": "审计正常完成并检出待关注项（非脚本崩溃）",
+        "description": "检查已正常完成，并找出几项需要留意的提醒（不是系统故障）。",
     },
     75: {
         "key": "busy",
-        "label": "锁忙跳过",
+        "label": "系统正忙，稍后再试",
         "en_label": "LOCK_BUSY",
         "severity": "amber",
-        "description": "flock 非阻塞并发互斥跳过，属正常保护行为",
+        "description": "已有任务正在写入，请等几秒再点，系统已自动跳过以防数据冲突。",
     },
     78: {
         "key": "blocked",
-        "label": "门禁阻断",
+        "label": "当前为只读保护模式",
         "en_label": "SAFETY_BLOCKED",
         "severity": "crimson",
-        "description": "缺少二次确认、身份绑定或写入权限，安全拒绝执行",
+        "description": "当前处于安全只读模式，只能查看不能修改。如需在网页里操作，请按说明把挂载权限改成可读写并设置登录密码。",
     },
     124: {
         "key": "timeout",
-        "label": "超时回收",
+        "label": "运行超时已取消",
         "en_label": "TIMEOUT",
         "severity": "crimson",
-        "description": "超出执行预算，已按进程组 SIGTERM -> SIGKILL 干净回收",
+        "description": "任务等待时间过长，系统已自动取消并释放资源，稍后会自动重试。",
     },
 }
 
@@ -80,10 +83,10 @@ def describe_exit_code(rc: int | None) -> dict[str, Any]:
         return {
             "rc": -1,
             "key": "unknown",
-            "label": "未知状态",
+            "label": "暂无结果",
             "en_label": "UNKNOWN",
             "severity": "zinc",
-            "description": "尚无退出码记录",
+            "description": "该任务尚无运行结果记录。",
         }
     info = EXIT_CODE_CATALOG.get(int(rc))
     if info:
@@ -91,10 +94,10 @@ def describe_exit_code(rc: int | None) -> dict[str, Any]:
     return {
         "rc": int(rc),
         "key": "failed",
-        "label": f"异常退出 ({rc})",
+        "label": "运行出错",
         "en_label": f"EXIT_{rc}",
         "severity": "crimson",
-        "description": "非标准退出码，请检查 stderr 输出",
+        "description": f"任务异常退出（技术代码 {rc}），请查看错误摘要排查。",
     }
 
 
@@ -102,7 +105,7 @@ def sanitize_text(text: str | None, max_len: int = 4000) -> str:
     """Strip emojis and redact any accidental credentials or signed URLs."""
     if not text:
         return ""
-    cleaned = SENSITIVE_RE.sub("[REDACTED]", str(text))
+    cleaned = SENSITIVE_RE.sub("[已隐藏敏感内容]", str(text))
     cleaned = EMOJI_RE.sub("", cleaned)
     cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
     if len(cleaned) > max_len:

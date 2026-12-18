@@ -20,7 +20,7 @@ export const LoginView: React.FC<Props> = ({ session, onLogin }) => {
     try {
       await onLogin(username, password);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "认证失败");
+      setError(err instanceof Error ? err.message : "登录失败，请检查账号和密码");
     } finally {
       setSubmitting(false);
     }
@@ -36,21 +36,21 @@ export const LoginView: React.FC<Props> = ({ session, onLogin }) => {
             </div>
             <div>
               <h1 className="text-base font-semibold tracking-tight text-zinc-100">
-                CMCC Cloud Theater
+                移动云盘家庭影院
               </h1>
-              <p className="font-mono text-[11px] text-zinc-500">
-                ZERO-RATING 302 CONTROL CONSOLE
+              <p className="text-xs text-zinc-500">
+                个人片库管理与运行状态中心
               </p>
             </div>
           </div>
           <span
-            className={`rounded border px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-widest ${
+            className={`rounded border px-2 py-0.5 text-[11px] font-medium ${
               session.mode === "demo"
                 ? "border-amber-500/35 bg-amber-500/10 text-amber-300"
                 : "border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
             }`}
           >
-            {session.mode.toUpperCase()}
+            {session.mode === "demo" ? "演示模式" : "正式运行"}
           </span>
         </div>
 
@@ -58,25 +58,26 @@ export const LoginView: React.FC<Props> = ({ session, onLogin }) => {
           <div className="mb-5 rounded-md border border-amber-500/35 bg-amber-500/10 p-3.5 text-xs text-amber-200">
             <div className="mb-1 flex items-center gap-1.5 font-medium text-amber-300">
               <Terminal className="h-3.5 w-3.5" strokeWidth={1.5} />
-              <span>尚未配置管理员口令（安全写门禁已开启）</span>
+              <span>当前处于安全只读模式，只能查看不能修改</span>
             </div>
             <p className="leading-relaxed text-amber-200/85">
-              请在 <span className="font-mono">.env</span> 中配置{" "}
-              <span className="font-mono">FT_WEB_ADMIN_PASSWORD</span> 与{" "}
-              <span className="font-mono">FT_WEB_SESSION_SECRET</span> 后重启容器；或设置{" "}
-              <span className="font-mono">FT_WEB_DEMO_MODE=true</span> 进入高保真只读演示环境。
+              您还未设置管理后台登录密码。如需在网页里操作，请先在{" "}
+              <span className="font-mono">.env</span> 中填好登录密码{" "}
+              <span className="font-mono">FT_WEB_ADMIN_PASSWORD</span>{" "}
+              并按说明把挂载权限改成可读写后重启容器；如果想先体验界面，可开启演示模式（
+              <span className="font-mono">FT_WEB_DEMO_MODE=true</span>）。
             </p>
           </div>
         )}
 
         {session.demo_hint && (
-          <div className="mb-5 rounded-md border border-hairline bg-carbon p-3 font-mono text-[11px] text-zinc-400">
-            <div className="mb-1 text-[10px] uppercase tracking-wider text-zinc-500">
-              DEMO CREDENTIALS (HttpOnly Session Cookie)
+          <div className="mb-5 rounded-md border border-hairline bg-carbon p-3 text-xs text-zinc-400">
+            <div className="mb-1.5 text-[11px] text-zinc-500">
+              演示模式体验账号（无需接云盘，模拟数据预览）
             </div>
-            <div className="flex items-center justify-between text-zinc-300">
-              <span>USER: {session.demo_hint.username}</span>
-              <span>PASS: {session.demo_hint.password}</span>
+            <div className="flex items-center justify-between font-mono text-[11px] text-zinc-300">
+              <span>账号：{session.demo_hint.username}</span>
+              <span>密码：{session.demo_hint.password}</span>
             </div>
           </div>
         )}
@@ -100,7 +101,7 @@ export const LoginView: React.FC<Props> = ({ session, onLogin }) => {
 
           <div>
             <label htmlFor="login-pass" className="mb-1.5 block text-xs font-medium text-zinc-400">
-              访问口令
+              管理后台登录密码
             </label>
             <input
               id="login-pass"
@@ -130,13 +131,13 @@ export const LoginView: React.FC<Props> = ({ session, onLogin }) => {
             className="flex w-full items-center justify-center gap-2 rounded-md border border-zinc-700 bg-zinc-100 px-4 py-2 text-sm font-medium text-zinc-950 transition hover:bg-white disabled:opacity-50"
           >
             <Lock className="h-3.5 w-3.5" strokeWidth={1.75} />
-            <span>{submitting ? "正在建立安全会话..." : "进入控制中枢"}</span>
+            <span>{submitting ? "正在验证登录..." : "进入控制中心"}</span>
           </button>
         </form>
 
-        <div className="mt-5 flex items-center justify-between border-t border-hairline pt-4 font-mono text-[10px] text-zinc-500">
-          <span>Zero-139-Poll Telemetry</span>
-          <span>writer.lock Serialized</span>
+        <div className="mt-5 flex items-center justify-between border-t border-hairline pt-4 text-[11px] text-zinc-500">
+          <span>仅读本地状态，不耗云盘额度</span>
+          <span>自动防并发冲突保护</span>
         </div>
       </div>
     </div>

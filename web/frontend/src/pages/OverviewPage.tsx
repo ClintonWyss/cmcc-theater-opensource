@@ -9,33 +9,46 @@ interface Props {
   data: OverviewData;
 }
 
+const PROBE_KEY_LABELS: Record<string, string> = {
+  casx_health: "片库整理核心服务",
+  ft_webdav: "播放器只读目录入口",
+  ipv6_tls: "外网加密访问通道",
+  playback_302: "云盘直连看片实测",
+};
+
+const TIER_LABEL: Record<string, string> = {
+  P0: "紧急",
+  P1: "注意",
+  P2: "提醒",
+};
+
 export const OverviewPage: React.FC<Props> = ({ data }) => {
   const kpis = [
     {
-      label: "已发布双缓冲 STRM",
+      label: "影片库已同步数量",
       value: data.strm_publish.total_strm.toLocaleString(),
-      sub: `前瞻占位 ${data.strm_publish.placeholders} · 签名 ${data.strm_publish.struct_signature || "--"}`,
+      sub: `含 ${data.strm_publish.placeholders} 集未播预告 · 影片库更新同步正常`,
       status: data.strm_publish_paused ? "error" : "ok",
       icon: FileCode2,
     },
     {
-      label: "P0 302 Range 206 探活",
+      label: "播放线路自动检测",
       value: data.p0_probe.latency_ms > 0 ? `${data.p0_probe.latency_ms} ms` : "--",
-      sub: `最近探活 ${formatRelativeAge(data.p0_probe.checked_at)} · 0 B/s 家庭上行`,
+      sub: `${formatRelativeAge(data.p0_probe.checked_at)}检测可正常看片 · 零占家庭上传`,
       status: data.p0_probe.ok ? "ok" : "error",
       icon: Gauge,
     },
     {
-      label: "30d 内容轮检覆盖率",
+      label: "30 天片库可播抽测",
       value: `${data.content_audit.coverage_pct.toFixed(1)}%`,
-      sub: `已验真 ${data.content_audit.audited_total.toLocaleString()} · 受限指纹 ${data.content_audit.restricted_count}`,
+      sub: `已抽测 ${data.content_audit.audited_total.toLocaleString()} 部 · ${data.content_audit.restricted_count} 部待自动换源`,
       status: data.content_audit.restricted_count > 10 ? "warn" : "ok",
       icon: CheckCircle2,
     },
     {
-      label: "零私钥 age 加密灾备",
+      label: "配置与数据加密备份",
       value: `${data.backup.size_mb.toFixed(2)} MB`,
-      sub: `${data.backup.cipher} · ${formatRelativeAge(data.backup.last_export_at)}`,
+      sub: `${data.backup.cipher} · ${formatRelativeAge(data.backup.last_export_at)}备份`,
       status: "ok",
       icon: Archive,
     },
@@ -68,7 +81,7 @@ export const OverviewPage: React.FC<Props> = ({ data }) => {
               <div className="mt-1.5 font-mono text-2xl font-semibold tracking-tight text-zinc-50 tabular-nums">
                 {kpi.value}
               </div>
-              <div className="mt-1 truncate font-mono text-[11px] text-zinc-500 tabular-nums">
+              <div className="mt-1 truncate text-[11px] text-zinc-500 tabular-nums">
                 {kpi.sub}
               </div>
             </div>
@@ -91,12 +104,12 @@ export const OverviewPage: React.FC<Props> = ({ data }) => {
         <JobsTrendChart hourly={data.jobs_hourly} summary={data.jobs_summary} />
       </div>
 
-      {/* P0 probe detail + Local Outbox strip */}
-      <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
-        <div className="rounded-lg border border-hairline bg-surface-1 p-5 xl:col-span-5">
+      {/* Playback probe detail + Local reminders strip */}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+        <div className="rounded-lg border border-hairline bg-surface-1 p-4 xl:col-span-5">
           <div className="mb-3 flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-zinc-100">5 分钟 P0 核心探针明细</h3>
-            <span className="font-mono text-[10px] text-zinc-500">_fill/p0_probe_state.json</span>
+            <h3 className="text-sm font-semibold text-zinc-100">播放线路自动检测（能否正常看片）</h3>
+            <span className="text-[11px] text-zinc-500">每 5 分钟自动检查</span>
           </div>
           <div className="space-y-2">
             {Object.entries(data.p0_probe.checks).map(([key, chk]) => (
@@ -106,24 +119,24 @@ export const OverviewPage: React.FC<Props> = ({ data }) => {
               >
                 <div className="flex items-center gap-2">
                   <span
-                    className={`h-1.5 w-1.5 rounded-full ${chk.ok ? "bg-emerald-500" : "bg-red-500"}`}
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${chk.ok ? "bg-emerald-500" : "bg-red-500"}`}
                   />
-                  <span className="font-mono text-xs text-zinc-200">{key}</span>
+                  <span className="text-xs text-zinc-200">{PROBE_KEY_LABELS[key] || key}</span>
                 </div>
-                <span className="truncate font-mono text-[11px] text-zinc-400">{chk.detail}</span>
+                <span className="truncate text-[11px] text-zinc-400">{chk.detail}</span>
               </div>
             ))}
           </div>
         </div>
 
-        <div className="rounded-lg border border-hairline bg-surface-1 p-5 xl:col-span-7">
+        <div className="rounded-lg border border-hairline bg-surface-1 p-4 xl:col-span-7">
           <div className="mb-3 flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Radio className="h-4 w-4 text-zinc-400" strokeWidth={1.5} />
-              <h3 className="text-sm font-semibold text-zinc-100">本地告警发件箱 (零外部凭据隔离)</h3>
+              <h3 className="text-sm font-semibold text-zinc-100">近期系统提醒记录</h3>
             </div>
-            <span className="font-mono text-[10px] text-zinc-500">
-              _fill/personal_feishu_outbox.json
+            <span className="text-[11px] text-zinc-500">
+              仅存于本机，不泄露外部通知密码
             </span>
           </div>
           <div className="space-y-2">
@@ -135,7 +148,7 @@ export const OverviewPage: React.FC<Props> = ({ data }) => {
                 >
                   <div className="flex min-w-0 items-center gap-2.5">
                     <span
-                      className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium ${
+                      className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-medium ${
                         evt.tier === "P0"
                           ? "border-red-500/35 bg-red-500/10 text-red-400"
                           : evt.tier === "P1"
@@ -143,21 +156,21 @@ export const OverviewPage: React.FC<Props> = ({ data }) => {
                             : "border-zinc-700 bg-zinc-800/80 text-zinc-400"
                       }`}
                     >
-                      {evt.tier}
+                      {TIER_LABEL[evt.tier] || evt.tier}
                     </span>
                     <span className="truncate text-zinc-300">{evt.title}</span>
                   </div>
-                  <div className="flex shrink-0 items-center gap-2 font-mono text-[11px] text-zinc-500 tabular-nums">
+                  <div className="flex shrink-0 items-center gap-2 text-[11px] text-zinc-500 tabular-nums">
                     <span>{formatRelativeAge(evt.created_at)}</span>
                     <span className={evt.acked ? "text-emerald-400" : "text-amber-400"}>
-                      {evt.acked ? "ACKED" : "PENDING"}
+                      {evt.acked ? "已处理" : "待查看"}
                     </span>
                   </div>
                 </div>
               ))
             ) : (
-              <div className="rounded border border-hairline bg-carbon px-4 py-6 text-center font-mono text-xs text-zinc-500">
-                发件箱为空，当前系统运行静默正常
+              <div className="rounded border border-hairline bg-carbon px-4 py-6 text-center text-xs text-zinc-500">
+                近期没有异常提醒，系统平稳运行中
               </div>
             )}
           </div>

@@ -83,20 +83,23 @@ def verify_session_token(token: str | None) -> dict[str, Any] | None:
 def verify_credentials(username: str, password: str) -> tuple[bool, str]:
     expected_user = configured_admin_user()
     if not hmac.compare_digest(username.strip(), expected_user):
-        return False, "用户名或密码不正确"
+        return False, "管理员账号或登录密码不对，请核对后再试"
 
     configured_pw = configured_admin_password()
     if configured_pw:
         if hmac.compare_digest(password, configured_pw):
             return True, "ok"
-        return False, "用户名或密码不正确"
+        return False, "管理员账号或登录密码不对，请核对后再试"
 
     if is_demo_mode():
         if hmac.compare_digest(password, DEMO_DEFAULT_PASSWORD):
             return True, "demo_ok"
-        return False, "演示模式密码不正确"
+        return False, "演示模式密码不对，请输入页面上方显示的默认体验密码"
 
-    return False, "服务端未配置 FT_WEB_ADMIN_PASSWORD，请在 .env 中配置强密码后重启服务"
+    return (
+        False,
+        "当前还未设置管理后台登录密码（FT_WEB_ADMIN_PASSWORD），为了安全已禁止登录和修改。请先在 .env 里填好登录密码后重启容器。",
+    )
 
 
 def set_session_cookie(response: Response, username: str, request: Request) -> None:
@@ -120,7 +123,7 @@ def clear_session_cookie(response: Response) -> None:
 def require_auth(ft_web_session: str | None = Cookie(default=None, alias=COOKIE_NAME)) -> dict[str, Any]:
     session = verify_session_token(ft_web_session)
     if not session:
-        raise HTTPException(status_code=401, detail="未登录或会话已过期，请重新认证")
+        raise HTTPException(status_code=401, detail="登录状态已失效，请重新输入账号和密码")
     return session
 
 
@@ -129,7 +132,7 @@ def require_write_permission(session: dict[str, Any]) -> None:
         raise HTTPException(
             status_code=403,
             detail=(
-                "未配置 FT_WEB_ADMIN_PASSWORD，已按安全策略拒绝写操作（退出码 78）。"
-                "请在 .env 中设置 FT_WEB_ADMIN_PASSWORD 与 FT_WEB_SESSION_SECRET 后重启。"
+                "当前处于安全只读模式，只能查看不能修改。"
+                "如需在网页里操作，请按说明把挂载权限改成可读写，并在 .env 中设置管理后台登录密码（FT_WEB_ADMIN_PASSWORD）后重启。"
             ),
         )

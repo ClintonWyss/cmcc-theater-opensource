@@ -149,6 +149,7 @@ export interface HealthCheckItem {
 export interface JobRunItem {
   id: number;
   name: string;
+  display_name?: string;
   started_at: number;
   ended_at: number;
   seconds: number;
@@ -174,6 +175,7 @@ export interface HealthJobsData {
 
 export interface ConfigItem {
   key: string;
+  label?: string;
   value: string;
   is_secret: boolean;
   configured: boolean;
@@ -198,6 +200,7 @@ export interface ConfigData {
 
 export interface ActionResult {
   action: string;
+  action_label?: string;
   rc: number;
   exit_meta: ExitCodeMeta;
   duration_sec: number;

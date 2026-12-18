@@ -134,7 +134,7 @@ def main() -> int:
         page.click('[data-testid="login-submit"]')
         page.locator('[data-testid="mode-badge"]').wait_for(state="visible", timeout=10000)
         mode_text = page.locator('[data-testid="mode-badge"]').inner_text().strip()
-        assert "DEMO" in mode_text, f"Expected DEMO badge, got: {mode_text!r}"
+        assert "演示模式" in mode_text, f"Expected 演示模式 badge, got: {mode_text!r}"
 
         # 2. Overview & Topology + STRM Circuit-Breaker Banner Verification
         print("[2/5] Verifying Overview topology, telemetry charts, and circuit-breaker banner...")
@@ -145,7 +145,7 @@ def main() -> int:
         page.click('[data-testid="toggle-demo-breaker-btn"]')
         page.locator('[data-testid="strm-circuit-breaker-banner"]').wait_for(state="visible", timeout=5000)
         banner_text = page.locator('[data-testid="strm-circuit-breaker-banner"]').inner_text()
-        assert "ft_strm_guard.py" in banner_text, f"Expected recovery cmd in banner: {banner_text!r}"
+        assert "自动暂停保护" in banner_text, f"Expected plain-Chinese pause notice in banner: {banner_text!r}"
         assert_zero_emoji_in_dom(page, "overview-circuit-breaker")
 
         # Toggle Circuit-Breaker OFF for clean primary topology screenshot
@@ -169,7 +169,7 @@ def main() -> int:
         page.click('[data-testid="vod-enqueue-btn"]')
         page.locator('[data-testid="action-toast"]').wait_for(state="visible", timeout=5000)
         toast_txt = page.locator('[data-testid="action-toast"]').inner_text()
-        assert "RC 0" in toast_txt, f"Expected RC 0 toast on VOD enqueue, got: {toast_txt!r}"
+        assert "执行成功" in toast_txt, f"Expected 执行成功 toast on VOD enqueue, got: {toast_txt!r}"
         dismiss_toast_if_visible(page)
 
         # Trigger STRM publish & Relay dry-run & Pilot toggle (then restore Pilot ON)
@@ -206,17 +206,17 @@ def main() -> int:
         page.click('[data-testid="health-filter-all"]')
         page.wait_for_timeout(150)
 
-        # Trigger controlled ft_healthcheck.py --json (returns rc=2 amber finding)
+        # Trigger controlled healthcheck (returns rc=2 amber finding: 查出待处理项)
         page.click('[data-testid="run-healthcheck-btn"]')
         page.locator('[data-testid="action-toast"]').wait_for(state="visible", timeout=5000)
         hc_toast = page.locator('[data-testid="action-toast"]').inner_text()
-        assert "RC 2" in hc_toast, f"Expected RC 2 toast for healthcheck finding, got: {hc_toast!r}"
+        assert "查出待处理项" in hc_toast, f"Expected 查出待处理项 toast for healthcheck finding, got: {hc_toast!r}"
         dismiss_toast_if_visible(page)
 
         # Open slide-over Job Detail Drawer for a finding/error job with sanitized err_tail
         job_rows = page.locator('[data-testid^="job-row-"]')
         assert job_rows.count() >= 6, f"Expected >= 6 job ledger rows, got {job_rows.count()}"
-        target_row = page.locator('[data-testid^="job-row-"]', has_text="RC 2").first
+        target_row = page.locator('[data-testid^="job-row-"][data-rc="2"]').first
         if target_row.count() == 0:
             target_row = job_rows.first
         target_row.click()
@@ -249,7 +249,7 @@ def main() -> int:
         page.click('[data-testid="render-nginx-btn"]')
         page.locator('[data-testid="nginx-validation-status"]').wait_for(state="visible", timeout=8000)
         val_txt = page.locator('[data-testid="nginx-validation-status"]').inner_text()
-        assert "SYNTAX OK" in val_txt, f"Expected SYNTAX OK badge, got: {val_txt!r}"
+        assert "检查通过" in val_txt, f"Expected 检查通过 badge, got: {val_txt!r}"
         preview_txt = page.locator('[data-testid="nginx-preview-output"]').inner_text()
         assert "server_name" in preview_txt and "${FT_" not in preview_txt
         dismiss_toast_if_visible(page)

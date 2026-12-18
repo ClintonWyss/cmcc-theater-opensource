@@ -158,6 +158,8 @@ def api_put_config(payload: ConfigUpdateRequest, session: dict[str, Any] = Depen
     auth.require_write_permission(session)
     try:
         return config_service.update_config(payload.updates, demo_mode=auth.is_demo_mode())
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -212,7 +214,7 @@ def api_demo_circuit_breaker(
     session: dict[str, Any] = Depends(auth.require_auth),
 ) -> dict[str, Any]:
     if not auth.is_demo_mode():
-        raise HTTPException(status_code=404, detail="Not available outside DEMO_MODE")
+        raise HTTPException(status_code=404, detail="仅在演示模式下支持模拟防误删暂停")
     state = demo_provider.toggle_demo_circuit_breaker(payload.enabled)
     return {"strm_publish_paused": state}
 

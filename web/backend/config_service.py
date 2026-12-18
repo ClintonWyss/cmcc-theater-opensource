@@ -4,6 +4,7 @@ Security guarantees:
 - Strict key allowlist parsed from .env.example (arbitrary keys rejected).
 - Secret fields are NEVER returned in plaintext; API exposes configured/hint/masked only.
 - Atomic temp-file write (0600) on LIVE updates; in-memory state in DEMO_MODE.
+- Every field provides a plain-Chinese label and one-sentence human explanation.
 """
 from __future__ import annotations
 
@@ -26,11 +27,329 @@ SECRET_KEY_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+# Plain-Chinese label + one-sentence explanation for every field in .env.example
+KEY_HUMAN_META: dict[str, tuple[str, str]] = {
+    # --- Gateway & Cloud ---
+    "FT_MV_DOMAIN": (
+        "看片用的专属域名",
+        "填你用来在外面直连看片的域名（例如 mv.example.com），播放器拉取视频流时会通过这个网址跳转云盘官方线路。",
+    ),
+    "FT_DAV_DOMAIN": (
+        "播放器挂片库用的域名",
+        "填给爆米花、Infuse、VidHub 等播放器挂载片库用的只读网址；不填则只能在家里局域网内访问。",
+    ),
+    "FT_PUBLIC_PORT": (
+        "外网访问端口号",
+        "填外部反向代理开放的访问端口（常见为 443 或 8443），需与路由器端口转发保持一致。",
+    ),
+    "FT_PUBLIC_SCHEME": (
+        "外网访问协议",
+        "推荐保持 https 以保障加密访问；仅在纯内网测试时可改成 http。",
+    ),
+    "FT_WEBDAV_READONLY_USER": (
+        "播放器只读账号名",
+        "专门给播放器浏览片库用的只读账号名，防止家人误删影片（切勿填写管理员账号）。",
+    ),
+    "FT_WEBDAV_USER_B64_PREFIX": (
+        "只读账号验证编码（自动生成）",
+        "保存后点击右上角「生成并检查访问配置」会自动按上面的账号算出，平时无需手动填写。",
+    ),
+    "FT_TRUSTED_PROXY_IP": (
+        "反向代理服务器内网 IP",
+        "填前面那台反向代理的局域网 IP，方便系统识别真实访客来源并自动拦截恶意扫描。",
+    ),
+    "FT_CLOUD_ROOT": (
+        "移动云盘影片根目录",
+        "填你在移动云盘里存放电影和剧集的顶层文件夹路径（如 /家庭影院），系统只整理这个目录。",
+    ),
+    "FT_CLOUD_MOUNT_139": (
+        "主云盘（移动 139）挂载路径",
+        "OpenList 中移动云盘的挂载名称，默认 /139，需要和 OpenList 后台保持一致。",
+    ),
+    "FT_CLOUD_MOUNT_SECONDARY": (
+        "备用网盘挂载路径（可选）",
+        "当移动云盘暂无片源时用于自动补源的第二网盘挂载路径；没有备用盘可留空。",
+    ),
+    "FT_CLOUD_MOUNT_TERTIARY": (
+        "第三网盘挂载路径（可选）",
+        "用于冷门剧集低频补源的第三网盘路径（如 /115）；不需要时可留空。",
+    ),
+    "FT_139_ACCOUNT_NAME": (
+        "移动云盘账号备注名",
+        "仅用于在界面里区分主账号，填一个好记的名字即可，不影响实际云盘登录。",
+    ),
+    # --- Web Console & Notifications ---
+    "FT_WEB_PORT": (
+        "管理后台网页端口",
+        "打开本控制中心使用的端口号，默认 8080；如果和本机其他软件冲突可改掉。",
+    ),
+    "FT_WEB_ADMIN_USER": (
+        "管理后台登录账号",
+        "登录本管理控制台使用的用户名，默认 admin，建议改成自己熟悉的账号名。",
+    ),
+    "FT_WEB_ADMIN_PASSWORD": (
+        "管理后台登录密码",
+        "登录本控制台的强密码；如果留空，正式模式会自动锁死为只读保护状态，不允许网页修改。",
+    ),
+    "FT_WEB_SESSION_SECRET": (
+        "登录凭证加密密钥",
+        "用于给浏览器登录状态加密的随机字符串（建议 32 位以上）；不填也能用，但重启后需重新登录。",
+    ),
+    "FT_WEB_DEMO_MODE": (
+        "演示模式开关",
+        "填 true 可在不接云盘的情况下用模拟数据体验界面；正式部署看片时请务必保持 false。",
+    ),
+    "FT_NOTIFY_TARGET": (
+        "提醒消息接收目标（可选）",
+        "填接收系统异常提醒或周报的群组/个人编号；不填则只在网页端查看提醒，不往外发消息。",
+    ),
+    "FEISHU_APP_ID": (
+        "飞书应用编号（可选）",
+        "如需用飞书推送故障提醒，填飞书自建应用的 App ID；不用飞书通知直接留空。",
+    ),
+    "FEISHU_APP_SECRET": (
+        "飞书应用密钥（可选）",
+        "与飞书应用编号配套的密钥，默认隐藏不回显；不用飞书通知直接留空。",
+    ),
+    "FT_FEISHU_CHAT_ID": (
+        "飞书接收会话编号（可选）",
+        "指定把提醒发到哪个飞书私聊或群聊里；不用飞书通知直接留空。",
+    ),
+    "FT_TG_BOT_TOKEN": (
+        "电报机器人令牌（可选）",
+        "如需用外部服务器做离线监控并通过电报发告警，填机器人 Token；不用可留空。",
+    ),
+    "FT_TG_CHAT_ID": (
+        "电报接收账号编号（可选）",
+        "与电报机器人配套的接收 Chat ID；不用电报告警直接留空。",
+    ),
+    "FT_GITHUB_OWNER": (
+        "加密备份仓库所属账号（可选）",
+        "如需自动把加密后的配置备份到私人 GitHub 仓库，填你的用户名；不备份可留空。",
+    ),
+    "FT_GITHUB_CODE_REPO": (
+        "代码备份私有仓库名（可选）",
+        "用来同步脚本代码的私人仓库名称；不需要自动异地备份可留空。",
+    ),
+    "FT_GITHUB_BACKUP_REPO": (
+        "数据加密备份私有仓库名（可选）",
+        "用来存放加密备份压缩包的私人仓库名称；不需要自动异地备份可留空。",
+    ),
+    "FT_AGE_KEY_CMD": (
+        "离线备份解密命令（可选）",
+        "仅在异地演练恢复备份时读取私钥的本机命令，平时留空不影响日常看片。",
+    ),
+    # --- Metadata, Search & Extensions ---
+    "FT_TMDB_API_KEY": (
+        "影视海报资料库密钥 (TMDB)",
+        "填 TMDB 免费申请的 API 密钥，用来抓剧集更新表、海报和简介；不填会缺少自动追更排期。",
+    ),
+    "FT_PANSOU_IMAGE": (
+        "找片搜索引擎镜像",
+        "部署找片搜索容器使用的镜像地址，保持默认即可。",
+    ),
+    "FT_PANSOU_CHANNELS": (
+        "自定义公开搜源频道（可选）",
+        "可按需填写逗号分隔的公开频道名扩展找片来源；留空则仅使用内置插件搜索。",
+    ),
+    "FT_PANSOU_PLUGINS": (
+        "启用的找片搜索插件",
+        "列出需要开启的找片搜索渠道，默认已选常用稳定渠道，一般不用改动。",
+    ),
+    "FT_LLM_URL": (
+        "智能片名核对接口地址（可选）",
+        "用于辅助核对片名真伪的大模型接口地址；留空或无密钥时会自动回落内置规则校验。",
+    ),
+    "FT_LLM_MODEL": (
+        "智能核对使用的模型名（可选）",
+        "配合上方接口填写的模型名称（如 gpt-4o-mini）；未启用智能核对时不会调用。",
+    ),
+    "FT_LLM_API_KEY": (
+        "智能核对接口密钥（可选）",
+        "填大模型接口密钥以开启智能防假片核对；留空完全不影响系统正常运行。",
+    ),
+    "FT_NET_IFACE": (
+        "宿主机网卡名称（可选）",
+        "仅在需要自动守护家庭宽带动态 IPv6 时填写（常见为 eth0）；不用 IPv6 守护保持默认即可。",
+    ),
+    "FT_IPV6_SUFFIX": (
+        "固定 IPv6 后缀（可选）",
+        "配合家庭宽带动态前缀固定本机 IPv6 地址使用；不使用 IPv6 直连可留空。",
+    ),
+    "FT_IPV6_PROBE_TARGETS": (
+        "IPv6 连通检测地址（可选）",
+        "用来定时判断家庭宽带 IPv6 是否断网的公共检测地址，保持默认即可。",
+    ),
+    # --- Directories & Storage ---
+    "TZ": (
+        "系统时区",
+        "决定定时追更、夜间同步和日志显示的时间标准，国内用户保持 Asia/Shanghai 即可。",
+    ),
+    "PUID": (
+        "运行用户编号 (UID)",
+        "容器读写宿主机文件时使用的 Linux 用户 ID，填 NAS 上对应文件夹的归属用户编号。",
+    ),
+    "PGID": (
+        "运行用户组编号 (GID)",
+        "容器读写文件使用的用户组 ID，一般与上面的用户编号保持一致。",
+    ),
+    "UMASK": (
+        "新建文件默认权限掩码",
+        "控制新生成目录与文件的默认权限，保持 022 即可兼顾安全与播放器读取。",
+    ),
+    "FT_BASE_DIR": (
+        "系统部署根目录",
+        "NAS 或服务器上存放本系统全部配置和脚本的绝对路径。",
+    ),
+    "FT_OPENLIST_DIR": (
+        "网盘挂载服务数据目录",
+        "存放 OpenList 挂载账号和配置的数据目录，默认位于根目录下的 runtime/openlist。",
+    ),
+    "FT_PANSOU_DIR": (
+        "找片搜索服务数据目录",
+        "存放找片搜索组件配置与缓存的目录，保持默认子目录即可。",
+    ),
+    "FT_LUCKY_DIR": (
+        "边缘反向代理配置目录（可选）",
+        "仅在同时启动内置 Lucky 反向代理容器时使用，不用可保持默认。",
+    ),
+    "FT_TRANSIT_DIR": (
+        "大文件临时中转目录",
+        "多网盘补源下载上传时的专用临时目录，请放在大容量数据盘，切勿放在系统盘。",
+    ),
+    "FT_DATA_VOLUME": (
+        "硬盘剩余空间监测路径",
+        "用于检查剩余空间是否充足（低于 100 GB 会自动暂停大文件下载，防塞满硬盘）。",
+    ),
+    "FT_BACKUP_MEMORY_ROOT": (
+        "加密备份临时内存目录",
+        "生成加密备份压缩包时用的防落盘内存目录，避免明文配置残留在硬盘上。",
+    ),
+    # --- Internal Services & Ports ---
+    "FT_HOST_LAN_IP": (
+        "NAS / 服务器局域网 IP",
+        "填部署本系统的服务器局域网地址（例如 192.0.2.10），用来限制内部组件只对内网开放。",
+    ),
+    "FT_DNS_PRIMARY": (
+        "容器主 DNS 服务器",
+        "容器内部解析域名优先使用的 DNS（默认阿里 223.5.5.5），国内网络稳定高速。",
+    ),
+    "FT_DNS_SECONDARY": (
+        "容器备用 DNS 服务器",
+        "主 DNS 异常时自动切换的备用解析地址（默认腾讯 119.29.29.29）。",
+    ),
+    "FT_CASX_PORT": (
+        "片库整理核心服务端口",
+        "核心转存与生成片库组件占用的本机端口，默认 5115，无冲突无需修改。",
+    ),
+    "FT_OPENLIST_PORT": (
+        "网盘挂载管理端口",
+        "后端 OpenList 后台占用的本机端口，默认 5245，无冲突无需修改。",
+    ),
+    "FT_WEBDAV_PORT": (
+        "播放器只读目录服务端口",
+        "专职只读 WebDAV 服务占用的本机端口，默认 5246，仅对本机回环开放。",
+    ),
+    "FT_PANSOU_PORT": (
+        "找片搜索服务端口",
+        "本地找片搜索服务占用的端口，默认 17080，无冲突无需修改。",
+    ),
+    "FT_PLAYBACK_PILOT_PORT": (
+        "独立测试播放通道端口",
+        "可选测试播放通道在容器内网使用的端口，默认 9011，不会直接暴露到公网。",
+    ),
+    "FT_PROXY_ADMIN_PORT": (
+        "边缘反代管理后台端口",
+        "仅在启用内置 Lucky 反向代理时使用，默认 16601。",
+    ),
+    "FT_CASX_URL": (
+        "片库整理服务内部接口地址",
+        "自动化脚本调用片库整理核心的本机地址，改了上面端口时需同步调整。",
+    ),
+    "FT_CASX_ORIGIN": (
+        "片库整理服务内部根地址",
+        "自动化脚本访问片库整理核心的基础地址，一般保持默认即可。",
+    ),
+    "FT_OPENLIST_URL": (
+        "网盘挂载服务内部地址",
+        "同步脚本连接后端 OpenList 的本机地址，一般保持默认即可。",
+    ),
+    "FT_WEBDAV_URL": (
+        "只读目录服务内部地址",
+        "线路自动检测脚本核验播放器只读目录用的本机地址，保持默认即可。",
+    ),
+    "FT_PANSOU_URL": (
+        "本地找片服务内部地址",
+        "追更和找片脚本连接本地搜索引擎的地址，一般保持默认即可。",
+    ),
+    "FT_PANSOU_EDGE_URL": (
+        "备用远程找片地址（可选）",
+        "本地找片搜不到时可填一个备用搜索接口；没有则留空，只用本地即可。",
+    ),
+    "FT_CLIENT_HOME": (
+        "控制端本地目录（可选）",
+        "仅在另一台电脑运行远程运维辅助脚本时使用，单机部署无需关心。",
+    ),
+    "FT_NAS_SSH_TARGET": (
+        "服务器远程连接地址（可选）",
+        "仅远程控制端通过 SSH 连接服务器时填写，单机部署无需修改。",
+    ),
+    "FT_NAS_SSH_PORT": (
+        "服务器 SSH 端口（可选）",
+        "远程连接服务器用的 SSH 端口号，默认 22。",
+    ),
+    "FT_NAS_SSH_KEY": (
+        "服务器 SSH 密钥路径（可选）",
+        "远程控制端免密连接服务器使用的密钥文件路径，单机部署可忽略。",
+    ),
+    "FT_DMS_SSH_HOST": (
+        "外部离线监控主机（可选）",
+        "如果你租了外部小主机用来监控家里 NAS 是否断电断网，填主机别名；不用留空。",
+    ),
+    "FT_DMS_HEARTBEAT_PATH": (
+        "离线监控心跳文件路径（可选）",
+        "配合外部离线监控主机使用的心跳文件路径，不启用离线监控可忽略。",
+    ),
+}
+
 GROUP_MAP: list[tuple[str, str, str, list[str]]] = [
     (
+        "gateway",
+        "看片网址与云盘目录",
+        "设置外部看片域名、播放器只读账号和云盘影片根目录（改完后点右上角「生成并检查访问配置」）",
+        [
+            "FT_MV_DOMAIN", "FT_DAV_DOMAIN", "FT_PUBLIC_PORT", "FT_PUBLIC_SCHEME",
+            "FT_WEBDAV_READONLY_USER", "FT_WEBDAV_USER_B64_PREFIX", "FT_TRUSTED_PROXY_IP",
+            "FT_CLOUD_ROOT", "FT_CLOUD_MOUNT_139", "FT_CLOUD_MOUNT_SECONDARY",
+            "FT_CLOUD_MOUNT_TERTIARY", "FT_139_ACCOUNT_NAME",
+        ],
+    ),
+    (
+        "web_and_alerts",
+        "后台密码与消息提醒",
+        "设置本管理后台的登录密码、访问端口、演示模式开关，以及可选的提醒与加密备份",
+        [
+            "FT_WEB_PORT", "FT_WEB_ADMIN_USER", "FT_WEB_ADMIN_PASSWORD",
+            "FT_WEB_SESSION_SECRET", "FT_WEB_DEMO_MODE",
+            "FT_NOTIFY_TARGET", "FEISHU_APP_ID", "FEISHU_APP_SECRET", "FT_FEISHU_CHAT_ID",
+            "FT_TG_BOT_TOKEN", "FT_TG_CHAT_ID",
+            "FT_GITHUB_OWNER", "FT_GITHUB_CODE_REPO", "FT_GITHUB_BACKUP_REPO",
+        ],
+    ),
+    (
+        "extensions",
+        "海报信息与找片搜源",
+        "配置影视资料库海报密钥、找片搜索渠道、可选智能核对和动态 IPv6 守护",
+        [
+            "FT_TMDB_API_KEY", "FT_PANSOU_IMAGE", "FT_PANSOU_CHANNELS", "FT_PANSOU_PLUGINS",
+            "FT_LLM_URL", "FT_LLM_MODEL", "FT_LLM_API_KEY",
+            "FT_NET_IFACE", "FT_IPV6_SUFFIX", "FT_IPV6_PROBE_TARGETS",
+        ],
+    ),
+    (
         "directories",
-        "目录与存储布局",
-        "宿主机根目录、隔离中转盘与数据卷路径配置",
+        "文件存放位置与磁盘",
+        "设置系统安装路径、临时中转目录和硬盘空间检查路径（一般保持默认即可）",
         [
             "TZ", "PUID", "PGID", "UMASK",
             "FT_BASE_DIR", "FT_OPENLIST_DIR", "FT_PANSOU_DIR",
@@ -40,47 +359,14 @@ GROUP_MAP: list[tuple[str, str, str, list[str]]] = [
     ),
     (
         "internal",
-        "内部服务与端口绑定",
-        "容器内网绑定地址、DNS 与本地回环 API 端点",
+        "本机内部端口与网络",
+        "服务器内部各组件之间通信的局域网 IP、DNS 和端口（无端口冲突一般无需改动）",
         [
             "FT_HOST_LAN_IP", "FT_DNS_PRIMARY", "FT_DNS_SECONDARY",
             "FT_CASX_PORT", "FT_OPENLIST_PORT", "FT_WEBDAV_PORT",
             "FT_PANSOU_PORT", "FT_PLAYBACK_PILOT_PORT", "FT_PROXY_ADMIN_PORT",
             "FT_CASX_URL", "FT_CASX_ORIGIN", "FT_OPENLIST_URL",
             "FT_WEBDAV_URL", "FT_PANSOU_URL", "FT_PANSOU_EDGE_URL",
-        ],
-    ),
-    (
-        "gateway",
-        "公网免流 302 与只读 WebDAV 网关",
-        "Nginx 公网收口域名、端口与只读 WebDAV 鉴权配置（变更后需重新渲染网关）",
-        [
-            "FT_MV_DOMAIN", "FT_DAV_DOMAIN", "FT_PUBLIC_PORT", "FT_PUBLIC_SCHEME",
-            "FT_WEBDAV_READONLY_USER", "FT_WEBDAV_USER_B64_PREFIX", "FT_TRUSTED_PROXY_IP",
-            "FT_CLOUD_ROOT", "FT_CLOUD_MOUNT_139", "FT_CLOUD_MOUNT_SECONDARY",
-            "FT_CLOUD_MOUNT_TERTIARY", "FT_139_ACCOUNT_NAME",
-        ],
-    ),
-    (
-        "extensions",
-        "元数据刮削、搜源与 LLM 扩展",
-        "TMDB API、PanSou 搜源插件、可选 LLM 校验门控与 IPv6 守护",
-        [
-            "FT_TMDB_API_KEY", "FT_PANSOU_IMAGE", "FT_PANSOU_CHANNELS", "FT_PANSOU_PLUGINS",
-            "FT_LLM_URL", "FT_LLM_MODEL", "FT_LLM_API_KEY",
-            "FT_NET_IFACE", "FT_IPV6_SUFFIX", "FT_IPV6_PROBE_TARGETS",
-        ],
-    ),
-    (
-        "web_and_alerts",
-        "Web 管理台鉴权与外部通知",
-        "控制台端口、Session 鉴权及可选告警与异机灾备参数",
-        [
-            "FT_WEB_PORT", "FT_WEB_ADMIN_USER", "FT_WEB_ADMIN_PASSWORD",
-            "FT_WEB_SESSION_SECRET", "FT_WEB_DEMO_MODE",
-            "FT_NOTIFY_TARGET", "FEISHU_APP_ID", "FEISHU_APP_SECRET", "FT_FEISHU_CHAT_ID",
-            "FT_TG_BOT_TOKEN", "FT_TG_CHAT_ID",
-            "FT_GITHUB_OWNER", "FT_GITHUB_CODE_REPO", "FT_GITHUB_BACKUP_REPO",
         ],
     ),
 ]
@@ -94,19 +380,19 @@ def is_secret_key(key: str) -> bool:
 
 def mask_secret_hint(value: str) -> str:
     if not value:
-        return ""
-    if len(value) >= 10:
-        return f"••••{value[-4:]}"
-    return MASK_PLACEHOLDER
+        return "未设置"
+    if len(value) <= 6:
+        return "已设置"
+    return f"尾号 ...{value[-4:]}"
 
 
 def _parse_env_example() -> dict[str, dict[str, str]]:
-    example_path = REPO_ROOT / ".env.example"
+    env_example = REPO_ROOT / ".env.example"
     schema: dict[str, dict[str, str]] = {}
-    if not example_path.is_file():
+    if not env_example.is_file():
         return schema
     last_comment = ""
-    for raw in example_path.read_text(encoding="utf-8", errors="replace").splitlines():
+    for raw in env_example.read_text(encoding="utf-8", errors="replace").splitlines():
         line = raw.strip()
         if not line:
             last_comment = ""
@@ -119,10 +405,15 @@ def _parse_env_example() -> dict[str, dict[str, str]]:
         if "=" in line:
             k, v = line.split("=", 1)
             k = k.strip()
-            v = v.strip()
             if k:
-                schema[k] = {"default": v, "description": last_comment}
-                last_comment = ""
+                human_label, human_desc = KEY_HUMAN_META.get(k, (k, last_comment or "按需填写此项系统配置。"))
+                schema[k] = {
+                    "key": k,
+                    "label": human_label,
+                    "default": v.strip(),
+                    "description": human_desc,
+                }
+            last_comment = ""
     return schema
 
 
@@ -134,8 +425,6 @@ def _read_env_file(path: Path) -> dict[str, str]:
         line = raw.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
-        if line.startswith("export "):
-            line = line[7:].strip()
         k, v = line.split("=", 1)
         k = k.strip()
         v = v.strip()
@@ -190,7 +479,7 @@ def get_grouped_config(demo_mode: bool = False) -> dict[str, Any]:
     if demo_mode:
         current = {k: v["default"] for k, v in schema.items()}
         current.update(_DEMO_ENV_OVERRIDES)
-        source_path = "demo://virtual/.env"
+        source_path = "演示模式虚拟配置（不会改动本机文件）"
     else:
         env_path = _live_env_path()
         file_vals = _read_env_file(env_path)
@@ -212,24 +501,25 @@ def get_grouped_config(demo_mode: bool = False) -> dict[str, Any]:
                 continue
             secret = is_secret_key(k)
             raw_val = current.get(k, "")
-            # Treat obvious placeholder strings in .env.example as unconfigured
             is_placeholder = raw_val in ("", "your_tmdb_api_key_here", "your-github-username")
             if secret:
                 items.append(
                     {
                         "key": k,
+                        "label": schema[k]["label"],
                         "value": MASK_PLACEHOLDER if (raw_val and not is_placeholder) else "",
                         "is_secret": True,
                         "configured": bool(raw_val and not is_placeholder),
-                        "hint": mask_secret_hint(raw_val) if (raw_val and not is_placeholder) else "未配置",
+                        "hint": mask_secret_hint(raw_val) if (raw_val and not is_placeholder) else "未设置",
                         "description": schema[k]["description"],
-                        "default": "" if secret else schema[k]["default"],
+                        "default": "",
                     }
                 )
             else:
                 items.append(
                     {
                         "key": k,
+                        "label": schema[k]["label"],
                         "value": raw_val,
                         "is_secret": False,
                         "configured": bool(raw_val and not is_placeholder),
@@ -260,7 +550,7 @@ def update_config(updates: dict[str, str], demo_mode: bool = False) -> dict[str,
     allowed_keys = set(schema.keys())
     unknown = [k for k in updates if k not in allowed_keys]
     if unknown:
-        raise ValueError(f"包含未在 .env.example 中声明的配置项: {', '.join(unknown[:5])}")
+        raise ValueError(f"包含系统不支持的配置项：{', '.join(unknown[:5])}")
 
     changed_keys: list[str] = []
     gateway_touched = False
@@ -271,14 +561,13 @@ def update_config(updates: dict[str, str], demo_mode: bool = False) -> dict[str,
 
     for k, v in updates.items():
         if not isinstance(v, str):
-            raise ValueError(f"配置项 {k} 必须为字符串")
+            raise ValueError(f"配置项 {k} 的内容格式不正确")
         if "\n" in v or "\r" in v or "\x00" in v:
-            raise ValueError(f"配置项 {k} 包含非法控制字符")
+            raise ValueError(f"配置项 {k} 不能包含换行或特殊控制字符")
 
     if demo_mode:
         for k, v in updates.items():
             if is_secret_key(k) and (v == MASK_PLACEHOLDER or v == ""):
-                # Keep existing secret untouched unless user enters a new value
                 continue
             if _DEMO_ENV_OVERRIDES.get(k) != v:
                 _DEMO_ENV_OVERRIDES[k] = v
@@ -306,7 +595,6 @@ def update_config(updates: dict[str, str], demo_mode: bool = False) -> dict[str,
     if not changed_keys:
         return {"updated": [], "gateway_render_recommended": False, "mode": "live"}
 
-    # Preserve existing lines & comments if file exists, otherwise render clean key=value list
     lines_out: list[str] = []
     seen: set[str] = set()
     if env_path.is_file():
@@ -326,8 +614,13 @@ def update_config(updates: dict[str, str], demo_mode: bool = False) -> dict[str,
         if k not in seen:
             lines_out.append(f"{k}={merged[k]}")
 
-    env_path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=".env.tmp.", dir=str(env_path.parent))
+    try:
+        env_path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=".env.tmp.", dir=str(env_path.parent))
+    except OSError as exc:
+        raise PermissionError(
+            "当前处于安全只读模式，无法写入配置文件。请按说明挂载可读写权限的 .env 文件后重试。"
+        ) from exc
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             os.fchmod(fh.fileno(), 0o600)

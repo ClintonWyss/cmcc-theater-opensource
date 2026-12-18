@@ -22,25 +22,30 @@ export const CircuitBreakerBanner: React.FC<Props> = ({ paused, isDemo, onResetD
           </div>
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2.5">
-              <span className="rounded border border-red-500/40 bg-red-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-red-300">
-                CIRCUIT BREAKER ACTIVE
+              <span className="rounded border border-red-500/40 bg-red-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-red-300">
+                防误删保护已生效
               </span>
               <span className="text-sm font-medium text-red-200">
-                STRM 自动发布已熔断暂停 (_fill/strm_publish_paused.json)
+                影片库更新同步已自动暂停保护（防误删）
               </span>
               <span className="font-mono text-xs text-red-300/75 tabular-nums">
-                触发于 {formatDateTime(paused.triggered_at)}
+                触发时间 {formatDateTime(paused.triggered_at)}
               </span>
             </div>
-            <p className="text-xs text-red-200/80">{paused.reason}</p>
+            <p className="text-xs text-red-200/85">{paused.reason}</p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <div className="flex items-center gap-2 rounded border border-red-500/30 bg-carbon/80 px-2.5 py-1.5 font-mono text-[11px] text-zinc-200">
-            <Terminal className="h-3.5 w-3.5 text-red-400" strokeWidth={1.5} />
-            <span>{paused.recovery_cmd}</span>
-          </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <details className="group">
+            <summary className="cursor-pointer list-none rounded border border-red-500/30 bg-carbon/80 px-2.5 py-1.5 text-xs text-zinc-200 transition hover:border-red-400/50">
+              查看解除暂停命令
+            </summary>
+            <div className="mt-1.5 flex items-center gap-2 rounded border border-red-500/30 bg-carbon px-2.5 py-1.5 font-mono text-[11px] text-zinc-200">
+              <Terminal className="h-3.5 w-3.5 shrink-0 text-red-400" strokeWidth={1.5} />
+              <span>{paused.recovery_cmd}</span>
+            </div>
+          </details>
           {isDemo && onResetDemo && (
             <button
               type="button"
@@ -48,7 +53,7 @@ export const CircuitBreakerBanner: React.FC<Props> = ({ paused, isDemo, onResetD
               className="inline-flex items-center gap-1 rounded border border-red-500/35 bg-red-500/15 px-2.5 py-1.5 text-xs font-medium text-red-200 transition hover:bg-red-500/25"
             >
               <X className="h-3.5 w-3.5" strokeWidth={1.5} />
-              <span>解除演示熔断</span>
+              <span>解除模拟暂停</span>
             </button>
           )}
         </div>
