@@ -1,5 +1,6 @@
 # CMCC Cloud Theater (移动云盘家庭影院免流编排系统)
 
+[![CI](https://github.com/ClintonWyss/cmcc-theater-opensource/actions/workflows/ci.yml/badge.svg)](https://github.com/ClintonWyss/cmcc-theater-opensource/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI-009688.svg)](web/backend/)
 [![React + TypeScript](https://img.shields.io/badge/Console-React%20%2B%20TS-18181B.svg)](web/frontend/)

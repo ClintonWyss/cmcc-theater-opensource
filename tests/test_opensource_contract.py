@@ -107,6 +107,7 @@ class TestOpenSourceContract(unittest.TestCase):
         targets = [REPO_ROOT / "README.md", REPO_ROOT / "web" / "frontend" / "index.html"]
         for base_dir, exts in (
             (REPO_ROOT / "docs", {".md"}),
+            (REPO_ROOT / ".github", {".yml", ".yaml", ".md"}),
             (REPO_ROOT / "web" / "backend", {".py"}),
             (REPO_ROOT / "web" / "frontend" / "src", {".ts", ".tsx", ".css"}),
         ):

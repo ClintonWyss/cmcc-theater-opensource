@@ -1,0 +1,174 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-and-security-checks:
+    name: Unit Tests, Syntax & Security Checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: web/backend/requirements.txt
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/frontend/package-lock.json
+
+      - name: Install backend and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r web/backend/requirements.txt httpx
+
+      - name: Typecheck and build frontend SPA
+        working-directory: web/frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Verify Python bytecode compilation and shell syntax
+        run: |
+          python - << 'PY'
+          import pathlib, py_compile
+          ignored = {".git", "__pycache__", ".venv", "venv", "node_modules", "dist"}
+          count = 0
+          for py in sorted(pathlib.Path(".").rglob("*.py")):
+              if any(part in ignored for part in py.parts):
+                  continue
+              py_compile.compile(str(py), doraise=True)
+              count += 1
+          print(f"py_compile passed for {count} Python files.")
+          PY
+          for f in $(git ls-files '*.sh' 'scripts/git-hooks/pre-commit'); do
+            bash -n "$f"
+          done
+          echo "bash -n passed for all tracked shell scripts."
+
+      - name: Run unit, contract, zero-leak, and zero-emoji tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Verify zero secret patterns in tracked files
+        run: |
+          python - << 'PY'
+          import pathlib, re, subprocess
+          tracked = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
+          p_gh = "gh" + "p_"
+          p_ghpat = "github_" + "pat_"
+          p_sk = "sk" + "-"
+          p_akia = "AK" + "IA"
+          p_age = "AGE-SECRET-" + "KEY-1"
+          secret_re = re.compile(
+              rf"({p_gh}[A-Za-z0-9]{{20,}}|{p_ghpat}[A-Za-z0-9_]{{20,}}|{p_sk}[A-Za-z0-9]{{20,}}|"
+              rf"{p_akia}[0-9A-Z]{{16}}|{p_age}[0-9A-Z]{{40,}}|"
+              r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----|"
+              r"open\.feishu\.cn/open-apis/bot/v2/hook/[A-Za-z0-9-]+|"
+              r"api\.telegram\.org/bot\d+:[A-Za-z0-9_-]+|"
+              r"\boc_[0-9a-f]{24,}\b)"
+          )
+          skip = {
+              "tests/test_opensource_contract.py",
+              "scripts/git-hooks/pre-commit",
+              "scripts/client/ft_offsite_sync.py",
+          }
+          hits = []
+          for rel in tracked:
+              p = pathlib.Path(rel)
+              if rel in skip or not p.is_file() or p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".ico"}:
+                  continue
+              for idx, line in enumerate(p.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
+                  if secret_re.search(line):
+                      hits.append(f"{rel}:{idx}")
+          assert not hits, f"Potential secret leak detected: {hits}"
+          print(f"Secret scan clean across {len(tracked)} tracked files.")
+          PY
+
+  docker-build-smoke:
+    name: Docker Build & Container Smoke Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build ft-web Docker image
+        run: docker build -f docker/web/Dockerfile -t ft-web-ci .
+
+      - name: Start ft-web container in DEMO mode
+        run: |
+          docker run -d \
+            --name ft-web-smoke \
+            -p 18080:8080 \
+            -e FT_WEB_DEMO_MODE=true \
+            ft-web-ci
+
+      - name: Wait for container readiness and run HTTP assertions
+        run: |
+          ready=0
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18080/api/health >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo "Container did not become ready within 30s" >&2
+            exit 1
+          fi
+
+          # 1. /api/health -> 200 with status=="ok" and mode=="demo"
+          health_code=$(curl -sS -o /tmp/health.json -w "%{http_code}" http://127.0.0.1:18080/api/health)
+          echo "GET /api/health -> HTTP ${health_code}: $(cat /tmp/health.json)"
+          [ "${health_code}" = "200" ]
+          python3 - << 'PY'
+          import json
+          data = json.load(open("/tmp/health.json", encoding="utf-8"))
+          assert data.get("status") == "ok", f"Unexpected health status: {data}"
+          assert data.get("mode") == "demo", f"Unexpected mode: {data}"
+          print("Assertion 1 passed: /api/health ok & demo mode.")
+          PY
+
+          # 2. / -> 200 containing compiled frontend mount node #root
+          root_code=$(curl -sS -o /tmp/index.html -w "%{http_code}" http://127.0.0.1:18080/)
+          echo "GET / -> HTTP ${root_code}"
+          [ "${root_code}" = "200" ]
+          grep -q 'id="root"' /tmp/index.html
+          echo "Assertion 2 passed: / returns 200 with #root."
+
+          # 3. /api/overview (unauthenticated) -> 401
+          ov_code=$(curl -sS -o /tmp/overview.json -w "%{http_code}" http://127.0.0.1:18080/api/overview)
+          echo "GET /api/overview (unauthenticated) -> HTTP ${ov_code}"
+          [ "${ov_code}" = "401" ]
+          echo "Assertion 3 passed: unauthenticated /api/overview rejected with 401."
+
+      - name: Dump container logs and clean up
+        if: always()
+        run: |
+          echo "=== Container status ==="
+          docker ps -a --filter name=ft-web-smoke || true
+          echo "=== Container logs ==="
+          docker logs ft-web-smoke || true
+          docker rm -f ft-web-smoke || true
+          docker rmi ft-web-ci || true
