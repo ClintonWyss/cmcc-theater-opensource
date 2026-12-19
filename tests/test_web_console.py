@@ -58,15 +58,15 @@ class TestWebConsoleCore(unittest.TestCase):
         self.assertFalse(exit_codes.EMOJI_RE.search(cleaned))
         self.assertIn("[已隐藏敏感内容]", cleaned)
 
-    def test_demo_provider_contract_50_checks_and_zero_emoji(self):
+    def test_demo_provider_contract_55_checks_and_zero_emoji(self):
         demo_provider.reset_demo_state()
         overview = demo_provider.get_demo_overview()
         media = demo_provider.get_demo_media_pipeline()
         hj = demo_provider.get_demo_health_and_jobs()
 
-        # Exactly 50 healthcheck items across the 4 contract categories
-        self.assertEqual(hj["counts"]["total"], 50)
-        self.assertEqual(len(hj["checks"]), 50)
+        # Exactly 55 healthcheck items across the 4 contract categories matching scripts/checks/
+        self.assertEqual(hj["counts"]["total"], 55)
+        self.assertEqual(len(hj["checks"]), 55)
         self.assertEqual({c["category"] for c in hj["checks"]}, {"core", "library", "ops", "platform"})
 
         # All 6 exit codes represented in demo job ledger
@@ -140,6 +140,9 @@ class TestWebConsoleCore(unittest.TestCase):
 @unittest.skipUnless(HAS_FASTAPI, "FastAPI/httpx installed only in .venv runtime")
 class TestWebConsoleAPI(unittest.TestCase):
     def setUp(self):
+        from web.backend import auth as _auth
+
+        _auth.reset_login_rate_limiter()
         demo_provider.reset_demo_state()
         config_service.reset_demo_overrides()
         self._env_patch = mock.patch.dict(
@@ -240,6 +243,9 @@ class TestWebConsoleAPI(unittest.TestCase):
         self.assertEqual(flat["FT_TMDB_API_KEY"]["value"], config_service.MASK_PLACEHOLDER)
 
     def test_live_mode_without_password_blocks_writes_fail_closed(self):
+        from web.backend import auth
+
+        auth.reset_login_rate_limiter()
         with mock.patch.dict(
             os.environ,
             {

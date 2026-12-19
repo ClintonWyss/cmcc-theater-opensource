@@ -4,7 +4,7 @@
 Requirements enforced:
 - Full auth flow (unauthenticated login view -> rejected bad password -> valid demo login).
 - All 5 functional modules exercised (TopBar + Circuit-Breaker Banner, Overview Topology,
-  Media & Poster Wall + controlled VOD/STRM/Relay/Pilot actions, 50-item Health Matrix +
+  Media & Poster Wall + container-safe search & relay status precheck, 55-item Health Matrix +
   Job Detail Drawer, Masked Config + Nginx template rendering/validation).
 - 0 console errors, 0 uncaught page errors, 0 HTTP 5xx responses across entire run.
 - Strict full-page DOM zero-Emoji regex assertion (hits == 0 on every view).
@@ -32,6 +32,7 @@ EMOJI_RE = re.compile(
     "\U00002600-\U000027BF"
     "\U00002300-\U000023FF"
     "\U00002B00-\U00002BFF"
+    "\u20E3"
     "\uFE0F"
     "\u200D"
     "]",
@@ -155,36 +156,26 @@ def main() -> int:
         page.screenshot(path=str(SCREENSHOT_DIR / "overview-topology.png"), full_page=False)
         print("      Saved docs/screenshots/overview-topology.png")
 
-        # 3. Media & Pipeline (2:3 Poster Wall + Controlled Actions)
-        print("[3/5] Verifying Media poster wall, VOD enqueue, STRM publish, Relay & Pilot toggle...")
+        # 3. Media & Pipeline (2:3 Poster Wall + Container-Safe Search & Relay Status Check)
+        print("[3/5] Verifying Media poster wall, read-only VOD search, relay status precheck & pilot status...")
         page.click('[data-testid="nav-media"]')
         page.locator('[data-testid="poster-wall"]').wait_for(state="visible", timeout=10000)
         page.wait_for_timeout(350)
         poster_svgs = page.locator('[data-testid="poster-wall"] svg').count()
         assert poster_svgs >= 8, f"Expected >= 8 SVG posters, got {poster_svgs}"
+        assert page.locator('[data-testid="pilot-readonly-status"]').is_visible(), "Missing read-only pilot status row"
         assert_zero_emoji_in_dom(page, "media-initial")
 
-        # Enqueue a demo VOD task
+        # Execute read-only VOD search
         page.fill('[data-testid="vod-title-input"]', "星海纪元 2026")
-        page.click('[data-testid="vod-enqueue-btn"]')
+        page.click('[data-testid="vod-search-btn"]')
         page.locator('[data-testid="action-toast"]').wait_for(state="visible", timeout=5000)
         toast_txt = page.locator('[data-testid="action-toast"]').inner_text()
-        assert "执行成功" in toast_txt, f"Expected 执行成功 toast on VOD enqueue, got: {toast_txt!r}"
+        assert "执行成功" in toast_txt, f"Expected 执行成功 toast on VOD search, got: {toast_txt!r}"
         dismiss_toast_if_visible(page)
 
-        # Trigger STRM publish & Relay dry-run & Pilot toggle (then restore Pilot ON)
-        page.click('[data-testid="action-strm-publish"]')
-        page.locator('[data-testid="action-toast"]').wait_for(state="visible", timeout=5000)
-        dismiss_toast_if_visible(page)
-
-        page.click('[data-testid="action-relay-run"]')
-        page.locator('[data-testid="action-toast"]').wait_for(state="visible", timeout=5000)
-        dismiss_toast_if_visible(page)
-
-        page.click('[data-testid="action-pilot-toggle"]')
-        page.locator('[data-testid="action-toast"]').wait_for(state="visible", timeout=5000)
-        dismiss_toast_if_visible(page)
-        page.click('[data-testid="action-pilot-toggle"]')
+        # Trigger read-only relay status precheck
+        page.click('[data-testid="action-relay-status"]')
         page.locator('[data-testid="action-toast"]').wait_for(state="visible", timeout=5000)
         dismiss_toast_if_visible(page)
 
@@ -193,8 +184,8 @@ def main() -> int:
         page.screenshot(path=str(SCREENSHOT_DIR / "media-pipeline.png"), full_page=False)
         print("      Saved docs/screenshots/media-pipeline.png")
 
-        # 4. 50-Item Health Matrix + Job Detail Drawer
-        print("[4/5] Verifying 50-item Health Matrix, filters, healthcheck action & Job Drawer...")
+        # 4. 55-Item Health Matrix + Job Detail Drawer
+        print("[4/5] Verifying 55-item Health Matrix, filters, healthcheck action & Job Drawer...")
         page.click('[data-testid="nav-health"]')
         page.locator('[data-testid="health-group-core"]').wait_for(state="visible", timeout=10000)
         for cat in ("core", "library", "ops", "platform"):
@@ -221,7 +212,7 @@ def main() -> int:
             target_row = job_rows.first
         target_row.click()
         page.locator('[data-testid="job-detail-drawer"]').wait_for(state="visible", timeout=5000)
-        # Keep the 50-item matrix + jobs table top framed cleanly behind the non-blur drawer
+        # Keep the 55-item matrix + jobs table top framed cleanly behind the non-blur drawer
         page.evaluate("window.scrollTo(0, 0)")
         page.wait_for_timeout(300)
         assert_zero_emoji_in_dom(page, "health-jobs-with-drawer")

@@ -87,8 +87,8 @@ All scheduled jobs and Web API wrappers **MUST** interpret exit codes consistent
   - Daily serial+parallel maintenance DAG (maintain → dedup → archive → placeholders → 139 snapshot → patrol → audits → healthcheck).
 
 ### 4.2 Health Checks, Probes & Alerting
-- `python3 scripts/ft_healthcheck.py [--json]`
-  - Read-only 50-item modular health check (`scripts/checks/{core,library,ops,platform}_checks.py`).
+- `python3 scripts/ft_healthcheck.py [--json [output_path]]`
+  - Read-only 55-item modular health check (`scripts/checks/{core,library,ops,platform}_checks.py`: 22 core + 9 library + 6 ops + 18 platform).
 - `python3 scripts/ft_p0_probe.py [--dry-run]`
   - Bounded 5-minute P0 liveness probe: CASX `/api/health`, `ft-webdav` `/ping` + `/dav/` auth gate + PROPFIND/Range GET, IPv6 TLS (`mv` + `dav`), and real STRM `302 -> 139 CDN` 64 KiB Range 206 verification (with restricted-clip SHA-256 detection).
 - `python3 scripts/ft_nas_alert.py [--from-cache]`
@@ -151,7 +151,7 @@ Phase-2 Web Management Console should treat `_fill/` and `data/` files as **read
 | `data/app.db` | SQLite (RO for Web) | `cloud-auto-save-x` | Tasks, drive accounts, transfer history, playback records |
 | `data/dl302.db` | SQLite (RO for Web) | `cloud-auto-save-x` | 302 link cache & STRM metadata |
 | `_fill/jobs.db` | SQLite | `ft_job.py` | Cron execution ledger, durations, failure rates, `err_tail` |
-| `_fill/nas_alert_state.json` | JSON | `ft_nas_alert.py` | Latest 50-item healthcheck status & P0/P1/P2 summary |
+| `_fill/nas_alert_state.json` | JSON | `ft_nas_alert.py` | Latest 55-item healthcheck status & P0/P1/P2 summary |
 | `_fill/personal_feishu_outbox.json` | JSON | `lib/ft_personal_outbox.py` | Pending/acked alert events queue |
 | `_fill/p0_probe_state.json` | JSON | `ft_p0_probe.py` | 5-min P0 availability & 302 CDN latency/status |
 | `_fill/strm_publish_state.json` | JSON | `ft_strm_publish.py` | Published STRM counts, `publish_status`, `struct_signature`, arrival signals |
@@ -169,17 +169,18 @@ Phase-2 Web Management Console should treat `_fill/` and `data/` files as **read
 ## 6. Native Web Management Console API Contract (`web/backend/`)
 
 Implemented in `web/backend/main.py` (single-port FastAPI serving built React SPA from `web/dist/`):
-1. **Authentication & Fail-Closed Write Gate**:
+1. **Authentication, Rate Limit & Fail-Closed Write Gate**:
    - `GET /api/health`: Unauthenticated container health endpoint (`status`, `mode`, `version`).
-   - `GET /api/auth/session`, `POST /api/auth/login`, `POST /api/auth/logout`: HMAC-SHA256 signed `HttpOnly`, `SameSite=Lax` cookie (`ft_web_session`). All other `/api/*` routes return `401` unless authenticated.
-   - In `LIVE` mode without `FT_WEB_ADMIN_PASSWORD`, login and mutating endpoints fail closed (`401`/`403`) with explicit operator guidance; mounting `_fill/` read-only (`:ro`, default in `docker-compose.yml`) additionally enforces `rc=78` (`SAFETY_BLOCKED`) on writer-lock mutations.
+   - `GET /api/auth/session`, `POST /api/auth/login`, `POST /api/auth/logout`: HMAC-SHA256 signed (tamper-evident, not encrypted) `HttpOnly`, `SameSite=Lax` cookie (`ft_web_session`) with constant-time UTF-8 credential comparison and sliding-window login rate limiting (`429` + `Retry-After`). All other `/api/*` routes return `401` unless authenticated.
+   - In `LIVE` mode without `FT_WEB_ADMIN_PASSWORD`, login and mutating endpoints fail closed (`401`/`403`) with explicit operator guidance; mounting `_fill/` read-only (`:ro`) additionally enforces `rc=78` (`SAFETY_BLOCKED`) on writer-lock mutations.
 2. **Zero-139-API Telemetry Endpoints** (local `_fill/*` & `jobs.db?mode=ro` read-only):
-   - `GET /api/overview`: Topology nodes, STRM circuit-breaker banner (`strm_publish_paused.json`), P0 probe state, 139 API budget series, 24h job trend, content audit coverage, encrypted backup status, and local outbox.
-   - `GET /api/media`: Media lifecycle wall (`task_lifecycle.json` + `content_audit.json`), relay queue (`relay_queue.json`), and `/pilot/` state.
-   - `GET /api/health-jobs`: 50-item modular health matrix (`nas_alert_state.json`) and execution ledger (`jobs.db`) with unified 6-code exit semantics (`0/1/2/75/78/124`) and sanitized `err_tail`.
-3. **Masked Configuration & Nginx Gateway Validation**:
-   - `GET /api/config` & `PUT /api/config`: Strictly allowlisted against `.env.example`; secret fields are never returned in plaintext (`••••••••` + 4-char hint only); LIVE updates use atomic `0600` temp-file replacement.
-   - `POST /api/actions/render-nginx`: Runs `configs/nginx/render-nginx.sh` (`shell=False`) and verifies zero unresolved `${FT_*}` placeholders.
-4. **Controlled Script Execution (`shell=False` + `_fill/writer.lock`)**:
-   - `POST /api/actions/healthcheck` (`ft_healthcheck.py --json`), `POST /api/actions/vod` (`ft_feishu_vod.py --stdin-json`, blocking unverified destructive delete with `rc=78`), `POST /api/actions/strm-publish`, `POST /api/actions/relay`, and `POST /api/actions/pilot`.
-5. **Credential & UI Hygiene**: Output sanitizer strips any accidental Bearer/Basic tokens, PATs, signed `cmecloud.cn` CDN URLs, and Unicode Emojis before returning responses to the browser.
+   - `GET /api/overview`: Probe/snapshot-derived topology nodes (`unknown` when no live telemetry exists; never hardcoded `ok`), STRM circuit-breaker banner (`strm_publish_paused.json`), P0 probe state, 139 API budget series, 24h job trend, content audit coverage, encrypted backup status, and local outbox.
+   - `GET /api/media`: Media lifecycle wall (`task_lifecycle.json` + `relay_ledger.json` + `content_audit.json`), dynamic `available_statuses` (zero ghost tabs), relay queue, and read-only `/pilot/` status.
+   - `GET /api/health-jobs`: 55-item modular health matrix (`nas_alert_state.json`) and execution ledger (`jobs.db`) with unified 6-code exit semantics (`0/1/2/75/78/124`) and sanitized `err_tail`.
+3. **Masked Configuration & Pure-Python Nginx Gateway Validation**:
+   - `GET /api/config` & `PUT /api/config`: Strictly allowlisted against `.env.example`; secret fields are never returned in plaintext (`••••••••` + 4-char hint only); LIVE updates use atomic `0600` temp-file replacement with `$`/whitespace-safe quoting.
+   - `POST /api/actions/render-nginx`: Runs `configs/nginx/render-nginx.sh` (`shell=False`, pure-Python `.env` parser — never shell-sources `.env`) and verifies zero unresolved `${FT_*}` placeholders.
+4. **Controlled Script Execution (`shell=False` + `FT_WRITER_OWNER` Lock Inheritance)**:
+   - Container-safe actions: `POST /api/actions/healthcheck` (bounded HTTP probes across `ft-net` services when host `data/app.db` is unmounted, or full `ft_healthcheck.py --json <path>` on host), `POST /api/actions/vod` (`action="search"` via `FT_PANSOU_URL`), and `POST /api/actions/relay` (`dry_run=true` via `ft_relay_pipeline.py status --json`).
+   - Host-only actions (`vod:enqueue`/`delete`, `strm-publish`, `relay` execute, `pilot` sidecar toggle) fail closed honestly with `rc=78` and exact host CLI commands when required host mounts/sidecars are absent; when executed on host, `_fill/writer.lock` propagates `FT_WRITER_OWNER` so child `mutation_lock()` calls inherit the lease without deadlocking.
+5. **Credential & UI Hygiene**: Output sanitizer strips any accidental Bearer/Basic tokens, PATs, signed `cmecloud.cn` CDN URLs, and Unicode Emojis (including `U+20E3` combining keycaps) before returning responses to the browser.

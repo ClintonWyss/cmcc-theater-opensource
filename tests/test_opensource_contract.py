@@ -99,6 +99,7 @@ class TestOpenSourceContract(unittest.TestCase):
             "\U00002600-\U000027BF"
             "\U00002300-\U000023FF"
             "\U00002B00-\U00002BFF"
+            "\u20E3"
             "\uFE0F"
             "\u200D"
             "]",
@@ -129,7 +130,9 @@ class TestOpenSourceContract(unittest.TestCase):
         compose = (REPO_ROOT / "docker" / "docker-compose.yml").read_text(encoding="utf-8")
         for svc in ("cloud-auto-save-x:", "ft-webdav:", "openlist:", "pansou:", "lucky:", "ft-web:"):
             self.assertIn(svc, compose, f"Missing service {svc} in docker-compose.yml")
-        self.assertIn("../_fill:/app/_fill:ro", compose)
+        self.assertIn("ozoo0/cloud-auto-save-x:v1.0.9", compose)
+        self.assertIn("../_fill:/app/_fill:rw", compose)
+        self.assertIn("../.env:/app/.env:rw", compose)
         self.assertTrue((REPO_ROOT / "docker" / "web" / "Dockerfile").is_file())
 
 

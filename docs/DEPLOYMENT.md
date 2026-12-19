@@ -2,8 +2,9 @@
 
 ## Prerequisites
 
-- Linux host / NAS with Docker Engine & Docker Compose v2
-- Python 3.10+ (standard library only — no third-party pip dependencies required for core scripts)
+- Linux host / NAS (single-host deployment) with Docker Engine & Docker Compose v2
+- Third-party core container `ozoo0/cloud-auto-save-x:v1.0.9` (pinned upstream tag; closed-source runtime)
+- Python 3.10+ on the host for scheduled Cron orchestration (standard library only — no third-party pip dependencies required for core scripts)
 - `curl`, `sqlite3`, `flock`, `xz`, `age` (for encrypted backups), and `ffprobe` (optional, for quality probes)
 - Public IPv4/IPv6 with TLS certificate & reverse proxy (e.g., Lucky v3, Caddy, or Nginx)
 
@@ -33,7 +34,7 @@ mkdir -p data dav-data strm strm_raw nasfile logs/nginx _fill \
          runtime/openlist/data runtime/pansou/data runtime/_ft_transit
 chmod 700 runtime/_ft_transit
 
-docker compose -f docker/docker-compose.yml --env-file .env up -d
+docker compose -f docker/docker-compose.yml --env-file .env up -d --build
 # Optional: include edge reverse proxy profile
 # docker compose -f docker/docker-compose.yml --env-file .env --profile edge up -d
 ```

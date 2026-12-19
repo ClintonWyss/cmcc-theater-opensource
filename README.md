@@ -1,77 +1,83 @@
-# CMCC Cloud Theater (移动云盘家庭影院免流编排系统)
+# CMCC Cloud Theater (移动云盘家庭影院编排系统)
 
 [![CI](https://github.com/ClintonWyss/cmcc-theater-opensource/actions/workflows/ci.yml/badge.svg)](https://github.com/ClintonWyss/cmcc-theater-opensource/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI-009688.svg)](web/backend/)
 [![React + TypeScript](https://img.shields.io/badge/Console-React%20%2B%20TS-18181B.svg)](web/frontend/)
 
-一套面向个人私有媒体库的 **移动云盘 (139) + 片库整理引擎 + 多网盘挂载 + 找片搜索 + 原生网页控制中心 (`ft-web`)** 自动化家庭影院系统。核心采用 **播放器只读挂库 + 官方免流线路直连看片（零消耗家庭宽带上行）+ 影片库更新防误删保护 + 系统 50 项体检 + 零私钥加密备份** 架构；所有监控看板仅读本地状态，绝不额外消耗云盘调用额度，所有网页操作均遵守 [`docs/SYSTEM_CONTRACT.md`](docs/SYSTEM_CONTRACT.md) 单任务防冲突与统一状态规范。
+一套面向个人私有媒体库的 **移动云盘 (139) + 片库整理引擎 + 多网盘挂载 + 找片搜索 + 原生网页控制中心 (`ft-web`)** 自动化家庭影院编排系统。核心采用 **播放器只读挂库 + 官方 CDN 302 直链播放（零家庭宽带上行中转）+ 影片库更新防误删保护 + 系统 55 项体检 + 无私钥加密备份** 架构；所有监控看板仅读本地状态快照与轻量探针，绝不额外消耗云盘调用额度，写操作统一遵守 [`docs/SYSTEM_CONTRACT.md`](docs/SYSTEM_CONTRACT.md) 单任务防冲突与 6 码统一退出规范。
+
+> **架构前提与部署边界（请先阅读）**
+> 1. **单机 Linux / NAS 部署**：默认设计面向单台 Linux 主机或 NAS（Docker Engine + Docker Compose v2 + 宿主机 Python 3.10+ Cron）。
+> 2. **核心整理引擎为第三方闭源镜像**：`cloud-auto-save-x` 固定拉取实测可用的 `ozoo0/cloud-auto-save-x:v1.0.9` 镜像；本仓库仅包含编排脚本、防误删护栏、网关安全模板、加密备份与原生网页控制中心，不含闭源镜像源码。
+> 3. **容器与宿主机职责分离**：Docker Compose 负责运行核心服务容器；定时巡检、STRM 双缓冲发布、大文件多盘补源与加密备份由**宿主机 Cron**（见 `configs/cron/crontab.example`）驱动。`ft-web` 容器默认不挂载宿主机 `data/`、`strm_raw/`、`.admin_pw` 或 Docker Socket，宿主机级片库写入与独立侧车启停需在宿主机 CLI 执行。
 
 ---
 
-## 原生网页控制中心预览
+## 原生网页控制中心预览（Demo 模式界面截图）
 
-单容器单端口运行（FastAPI 托管编译后的 React 界面），内置暗黑工业级视觉风格与零云盘依赖的「演示模式」。
+单容器单端口运行（FastAPI 托管编译后的 React 界面），内置暗黑工业级视觉风格与零云盘依赖的「演示模式（`FT_WEB_DEMO_MODE=true`）」。以下 4 张截图均在 **Demo 模式**下通过 Playwright 自动验收截取（右上角带有「演示模式」标识），用于展示完整交互布局与状态语义。
 
 ### 1. 运行概览与播放线路状态
-一眼掌握系统运行状态、每 5 分钟自动检测能否正常看片、今日云盘剩余调用额度、近 24 小时自动任务运行情况、完整工作流程图，以及影片库异常减少时的「自动暂停保护（防误删）」提醒横幅。
+展示系统运行状态、每 5 分钟自动检测播放线路、今日云盘剩余调用额度、近 24 小时自动任务运行情况、完整工作流程图（Live 模式下严格依据真实探针与体检快照派生状态，无数据时显示待检测而非假绿灯），以及影片库异常减少时的「自动暂停保护（防误删）」提醒横幅。
 
-![运行概览与播放线路状态](docs/screenshots/overview-topology.png)
+![运行概览与播放线路状态（Demo 模式预览）](docs/screenshots/overview-topology.png)
 
-### 2. 影片与追更中心（海报墙与上传同步）
-以 2:3 电影海报卡片墙直观展示正在追更、上传同步中、缺集待补与已完结可播的影片进度；支持在网页端输入片名搜源、一键加入同步队列、手动触发影片库更新同步、运行影片上传与同步任务，以及切换「独立测试播放通道开关」。
+### 2. 影片与追更中心（海报墙与只读检索）
+以 2:3 电影海报卡片墙展示片库生命周期与中转同步进度（Live 模式仅展示真实数据源支持的筛选标签，不留空幽灵 Tab）；容器内直接支持**只读片源检索**与**同步队列状态预检**，宿主机级操作（点播入库、STRM 发布、夜间大文件上传与独立测试播放通道启停）均展示明确只读状态与宿主机 CLI 指引。
 
-![影片与追更中心](docs/screenshots/media-pipeline.png)
+![影片与追更中心（Demo 模式预览）](docs/screenshots/media-pipeline.png)
 
-### 3. 系统 50 项体检与历史运行记录
-按「基础服务 / 影片库 / 自动任务 / 运行环境」四大分组展示系统 50 项体检结果，支持按状态快速筛选与一键立即体检；点击下方历史运行记录任意一行，可在右侧展开错误摘要、自然语言结果说明与可折叠的技术详情。
+### 3. 系统 55 项体检与历史运行记录
+按「基础服务 (22) / 影片库 (9) / 自动任务 (6) / 运行环境 (18)」四大分组展示系统 55 项体检结果，支持按状态快速筛选与一键触发在线连通性检测（宿主机部署时可执行完整 55 项巡检）；点击下方历史运行记录任意一行，可在右侧展开脱敏后的错误摘要与技术详情。
 
-![系统 50 项体检与历史运行记录](docs/screenshots/health-jobs.png)
+![系统 55 项体检与历史运行记录（Demo 模式预览）](docs/screenshots/health-jobs.png)
 
 ### 4. 系统设置与网址配置
-每个填写框均配有大白话名称与一句话说明，看片域名、播放器只读账号、管理后台登录密码一目了然；所有密码与密钥默认隐藏保护且永不明文回传；修改域名或端口后支持一键「生成并检查访问配置」，自动校验无漏填项。
+每个填写框均配有大白话名称与一句话说明；所有密码与密钥默认隐藏保护且永不明文回传；修改配置采用 `0600` 原子替换且支持含 `$` 与中文的复杂密码；点击「生成并检查访问配置」纯 Python 解析 `.env` 渲染 Nginx 模板并自动校验无遗漏占位符。
 
-![系统设置与网址配置](docs/screenshots/config-gateway.png)
+![系统设置与网址配置（Demo 模式预览）](docs/screenshots/config-gateway.png)
 
 ---
 
 ## 核心特性
 
-### 自动化片库与免流看片底座
-- **直连移动云盘免流看片**：媒体播放器（爆米花 / Infuse / VidHub / Emby 等）通过隔离的只读目录浏览片库，点击播放时直接跳转移动云盘官方 CDN 拉流，不占用家里宽带上传流量。
+### 自动化片库与官方 CDN 302 直链底座
+- **官方 CDN 302 直链播放（零家庭宽带上行中转）**：媒体播放器（爆米花 / Infuse / VidHub / Emby 等）通过隔离的只读 WebDAV 目录浏览片库，点击播放时经 HTTP 302 跳转至移动云盘官方 CDN 直连拉流，不经家庭宽带上行中转。
 - **影片库更新同步与防误删自动保护**：由宿主机单点同步发布正式片库，自动校验文件格式、保留既有更新时间，并在检测到影片数量异常骤减时立即触发「自动暂停保护（防误删）」并保留上一次完整可播目录。
 - **公网最小暴露与自动封禁**：看片域名只放行播放路径，挂库域名只允许专用只读账号浏览，并自动识别封禁恶意扫描与密码爆破来源。
-- **多网盘补源与大文件稳定直传**：优先使用移动云盘直存，缺集或冷门资源自动走备用网盘分片中转上传，并自动校验字节数与前段可播性、拦截受限占位短片。
-- **系统 50 项体检与无私钥加密备份**：服务器不保存外部通知密钥，体检结果与提醒只落盘到本地；备份脚本在内存中仅用公钥加密配置和核心数据库，避免私钥或明文泄露。
+- **多网盘补源与大文件稳定直传**：优先使用移动云盘直存，缺集或冷门资源按需经宿主机走备用网盘分片中转上传，并校验字节数与前段可播性、拦截受限占位短片。
+- **系统 55 项体检与无私钥加密备份**：服务器不保存外部通知密钥，体检结果与提醒只落盘到本地；备份脚本在内存中仅用 `age` 公钥加密配置和核心数据库，避免私钥或明文落盘。
 
 ### 原生网页控制中心 (`ft-web`)
-- **查看状态零云盘消耗**：打开或刷新控制中心只读本地状态快照，绝不触发上游云盘 API 请求。
-- **结果状态清晰易懂**：自动把底层运行结果映射为 `执行成功` / `运行出错` / `查出待处理项` / `系统正忙，稍后再试` / `当前为只读保护模式` / `运行超时已取消` 六类明确状态，技术退出码和脚本名仅收入详情折叠区。
-- **安全只读默认 + 防并发锁保护**：默认以只读模式启动，防误点误改；开启网页操作后，所有写操作均经白名单参数数组调用对应脚本并排队执行，杜绝同时写入冲突。
-- **强制安全登录**：除健康探针外，全部接口强制使用签名加密的 `HttpOnly` 登录凭证；正式模式下未设置登录密码时自动锁死写操作。
+- **查看状态零云盘消耗**：打开或刷新控制中心只读本地状态快照与轻量本地探针，绝不触发上游云盘 API 请求。
+- **结果状态清晰易懂**：自动把底层运行结果映射为 `执行成功 (0)` / `运行出错 (1)` / `查出待处理项 (2)` / `系统正忙，稍后再试 (75)` / `当前为只读保护模式 (78)` / `运行超时已取消 (124)` 六类明确状态，技术详情收入折叠区。
+- **诚实边界 + 防并发锁继承**：容器内保留的每个按钮均在默认 `docker-compose.yml` 下真实可用；写操作经 `shell=False` 白名单数组调用并向子进程注入 `FT_WRITER_OWNER` 继承 `_fill/writer.lock` 避免自锁死；宿主机专属动作明确标注边界并在 API 侧 fail-closed 返回 `rc=78`。
+- **签名防篡改登录与爆破限速**：除 `/api/health` 与认证路由外，全部接口强制校验 **HMAC-SHA256 签名防篡改的 `HttpOnly`、`SameSite=Lax` 会话 Cookie**（载荷为 Base64url 编码，防篡改而非加密，外网请务必前置 HTTPS）；支持 UTF-8 / 中文与 `$` 密码，登录接口内置滑动窗口失败限速（超限返回 `HTTP 429` + `Retry-After`）；正式模式下未设置 `FT_WEB_ADMIN_PASSWORD` 时自动 fail-closed 锁死登录与写操作。
 
 ---
 
-## 一键 Docker Compose 部署
+## 分步 Docker Compose + 宿主机部署
 
 ### 第 1 步：准备配置文件
 ```bash
 cp .env.example .env && chmod 600 .env
 cp configs/policy/ft_policy.example.json ft_policy.json
 
-# 生成一段随机字符串，填进 .env 的 FT_WEB_SESSION_SECRET
+# 生成随机签名密钥，填进 .env 的 FT_WEB_SESSION_SECRET
 openssl rand -hex 32
 ```
 
-打开 `.env` 填好基础信息：
-- 看片与挂库网址：`FT_HOST_LAN_IP`、`FT_MV_DOMAIN`、`FT_DAV_DOMAIN`、`FT_PUBLIC_PORT`、`FT_WEBDAV_READONLY_USER`
+打开 `.env` 按需填好基础信息：
+- 看片与挂库网址：`FT_HOST_LAN_IP`（单机仅本机访问保留 `127.0.0.1`，需局域网访问填服务器 LAN IP）、`FT_MV_DOMAIN`、`FT_DAV_DOMAIN`、`FT_PUBLIC_PORT`、`FT_WEBDAV_READONLY_USER`
 - 网页控制中心：`FT_WEB_PORT`（默认 `8080`）、`FT_WEB_ADMIN_USER`（默认 `admin`）
-- **管理后台登录密码**：`FT_WEB_ADMIN_PASSWORD`（**正式使用务必设置强密码**，留空会锁死在只读保护模式且禁止登录）
-- **登录凭证加密密钥**：`FT_WEB_SESSION_SECRET`（建议 32 位以上随机字符串）
+- **管理后台登录密码**：`FT_WEB_ADMIN_PASSWORD`（**正式使用务必设置强密码**，留空会在 Live 模式 fail-closed 禁止登录与写操作）
+- **登录凭证签名密钥**：`FT_WEB_SESSION_SECRET`（建议 32 位以上随机字符串）
+- 搜源插件：`FT_PANSOU_PLUGINS` 默认留空，按个人需要自行配置
 
-### 第 2 步：生成访问配置并一键启动
+### 第 2 步：生成访问配置并启动核心容器栈
 ```bash
-# 1. 根据 .env 生成外网访问与防扫描规则
+# 1. 根据 .env 纯 Python 解析生成外网访问与防扫描规则（安全支持含 $ 密码）
 bash configs/nginx/render-nginx.sh
 
 # 2. 创建运行所需目录
@@ -79,54 +85,28 @@ mkdir -p data dav-data strm strm_raw nasfile logs/nginx _fill \
          runtime/openlist/data runtime/pansou/data runtime/_ft_transit
 chmod 700 runtime/_ft_transit
 
-# 3. 一键构建并启动全部服务（包含 ft-web 网页控制中心）
+# 3. 构建并启动核心服务容器（cloud-auto-save-x:v1.0.9 / ft-webdav / openlist / pansou / ft-web）
 docker compose -f docker/docker-compose.yml --env-file .env up -d --build
 
-# 可选：如果还需要同时启动内置的边缘 HTTPS 反代（Lucky）
+# 可选：按需额外启动边缘 HTTPS 反代（Lucky）
 docker compose -f docker/docker-compose.yml --env-file .env --profile edge up -d
+
+# 可选：按需在宿主机独立启动测试播放通道侧车（/pilot/）
+docker compose -f docker/docker-compose.playback-pilot.yml --env-file .env up -d
 ```
 
-启动后在浏览器访问 `http://<你的服务器局域网IP>:8080` 即可进入控制中心（建议仅在局域网或反向代理 HTTPS 下访问）。
+启动后在浏览器访问 `http://<FT_HOST_LAN_IP>:8080` 进入控制中心（建议仅在局域网或反向代理 HTTPS 下访问）。
 
----
+### 第 3 步：配置宿主机凭据与 Cron 编排
+容器启动仅提供核心服务与网页控制中心；全自动追更、55 项体检、STRM 双缓冲发布与加密备份需在宿主机完成 `.admin_pw` / `.openlist_token` 等本地凭据初始化并安装 `configs/cron/crontab.example`，详见 [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)。
 
-## 如何从「默认只读看状态」切换到「网页端直接操作」
-
-为了防止刚部署时误点造成片库或配置改动，`docker/docker-compose.yml` 中的 `ft-web` **默认以安全只读模式启动**（只能查看运行概览、50 项体检、海报墙和历史记录；点击点播入队、同步或保存配置时会提示「当前为只读保护模式」）。
-
-如果你希望直接在网页里搜片加队列、一键更新同步影片库、开关测试播放通道或保存系统设置，只需要改下面 **2 处地方**：
-
-### 1. 修改 `docker/docker-compose.yml` 中的 2 行挂载权限
-找到 `ft-web` 服务下面的 `volumes:` 段落，把 `:ro` 改成 `:rw`，并取消 `.env` 挂载那一行的 `#` 注释：
-
-```yaml
-    volumes:
-      # 把原来的 :ro 改成 :rw，允许网页端排队执行同步与点播任务
-      - ../_fill:/app/_fill:rw
-      # 取消下面这行前面的 # 注释，允许网页端「系统设置与网址配置」保存修改
-      - ../.env:/app/.env:rw
-      - ../configs/nginx:/app/configs/nginx:ro
-      - ../nginx-public:/app/nginx-public
-```
-
-### 2. 在 `.env` 里填好管理后台登录密码并重启 `ft-web`
-确认 `.env` 中已设置非空密码和加密密钥：
-```dotenv
-FT_WEB_ADMIN_USER=admin
-FT_WEB_ADMIN_PASSWORD=这里换成你自己的强密码
-FT_WEB_SESSION_SECRET=这里换成openssl生成的32位随机字符
-```
-
-然后只重启网页控制中心容器即可立即生效（不影响正在看片的服务）：
-```bash
-docker compose -f docker/docker-compose.yml --env-file .env up -d ft-web
-```
+> **严格只读观测模式（可选加固）**：默认 `docker/docker-compose.yml` 为 `ft-web` 挂载了 `../_fill:/app/_fill:rw` 与 `../.env:/app/.env:rw`（受 `FT_WEB_ADMIN_PASSWORD` 门禁保护），以便在网页端完成配置保存、Nginx 规则生成与连通性检测。如需物理只读观测，将两行末尾 `:rw` 改为 `:ro` 重启 `ft-web` 即可（所有写操作将返回 `rc=78`）。
 
 ---
 
 ## 零云盘本地「演示模式」体验
 
-不想先接移动云盘、只想看看界面效果？可以直接开启内置演示模式（`FT_WEB_DEMO_MODE=true`），零配置体验全套 4 大页面、50 项体检、海报墙和模拟防误删暂停横幅：
+不想先接移动云盘、只想看看界面效果？可以直接开启内置演示模式（`FT_WEB_DEMO_MODE=true`），零配置体验全套 4 大页面、55 项体检矩阵、海报墙和模拟防误删暂停横幅：
 
 ### 方式 A：直接用 Docker 单独体验
 ```bash
@@ -163,39 +143,40 @@ FT_WEB_DEMO_MODE=true FT_WEB_PORT=8080 \
 ├── LICENSE                            # MIT License
 ├── FEATURE_MAP.md                     # 用户视角功能地图、接口契约与一键验收手册
 ├── docker/
-│   ├── docker-compose.yml             # 全套核心服务 + ft-web 网页控制中心 (+ 可选边缘反代)
+│   ├── docker-compose.yml             # 核心服务栈 + ft-web 控制中心 (+ 可选 edge 反代)
 │   ├── docker-compose.playback-pilot.yml  # 独立测试播放通道侧车
 │   ├── web/Dockerfile                 # ft-web 多阶段镜像（前端构建 -> Python 3.12 单端口托管）
 │   ├── host/                          # 可选宿主机守护单元与动态 IPv6 守护
 │   └── pansou/                        # 找片服务启动守护与并发稳定性补丁
 ├── web/
-│   ├── backend/                       # FastAPI 后端（零消耗只读状态、加密登录、白名单受控执行）
+│   ├── backend/                       # FastAPI 后端（只读状态、HMAC 签名登录、429 限速、受控执行）
 │   ├── frontend/                      # React + TypeScript + Tailwind 暗黑工业级控制中心前端
 │   └── e2e/                           # Playwright 端到端自动验收、零 Emoji 断言与截图脚本
 ├── configs/
-│   ├── nginx/                         # 外网访问与防扫描配置模板 + 生成脚本
+│   ├── nginx/                         # 外网访问与防扫描配置模板 + 纯 Python .env 渲染脚本
 │   ├── reverse-proxy/                 # 边缘 HTTPS 反代与地区白名单参考模板
 │   ├── policy/                        # 片库过滤策略模板
-│   ├── cron/                          # 服务端定时维护任务模板
+│   ├── cron/                          # 宿主机定时维护任务模板
 │   ├── client/                        # 可选控制端辅助配置模板
 │   └── llm.env.example                # 可选智能片名核对配置模板
 ├── scripts/
-│   ├── lib/                           # 公共工具库（统一配置读取、防冲突锁与安全校验）
-│   ├── checks/                        # 系统 50 项模块化体检
+│   ├── lib/                           # 公共工具库（统一配置读取、防冲突锁继承与安全校验）
+│   ├── checks/                        # 系统 55 项模块化体检
 │   ├── client/                        # 控制端辅助 CLI、提醒转发与离线监控
 │   ├── git-hooks/                     # 提交前语法、密钥防泄露与契约单测钩子
 │   ├── ft_contract_lint.py            # 脱敏/私有路径/SyntaxWarning/零 Emoji 静态门禁
-│   ├── ft_verify.py                   # 一键 6 阶段确定性验收 CLI（支持 --with-e2e / --json）
+│   ├── ft_verify.py                   # 一键 7 阶段确定性验收 CLI（含 live_mode_smoke 与 --with-e2e）
 │   └── ft_*.py / casx_*.py            # 片库同步、防误删守卫、追更补源、字幕海报与加密备份脚本
 ├── tests/
 │   ├── test_core_invariants.py        # 脱敏核心不变量与静态门禁红灯拦截回归测试
 │   ├── test_opensource_contract.py    # 开源契约、零密钥泄露与零 Emoji 回归测试
-│   └── test_web_console.py            # 网页登录、只读保护门禁、密码隐藏与受控操作测试
+│   ├── test_web_console.py            # 网页登录、只读保护门禁、密码隐藏与受控操作测试
+│   └── test_live_mode_hardening.py    # Live 模式锁继承、UTF-8/$ 密码、429 限速与诚实边界回归测试
 └── docs/
     ├── ARCHITECTURE.md                # 端到端系统架构与安全边界说明
-    ├── DEPLOYMENT.md                  # 详细部署、反向代理与灾备恢复手册
+    ├── DEPLOYMENT.md                  # 详细部署、反向代理、宿主机 Cron 与灾备恢复手册
     ├── SYSTEM_CONTRACT.md             # 环境变量、状态文件、退出码与后端接口规范
-    └── screenshots/                   # 1440x900 (2x) 实机验收截图
+    └── screenshots/                   # 1440x900 (2x) Demo 模式界面预览截图
 ```
 
 ---
@@ -203,17 +184,17 @@ FT_WEB_DEMO_MODE=true FT_WEB_PORT=8080 \
 ## 测试与安全验收
 
 ```bash
-# 推荐：一键运行全链路 6 阶段验收（静态门禁、Shell 语法、20 项单测、前端构建、Demo API 冒烟 + Playwright E2E）
+# 推荐：一键运行全链路 7 阶段验收（静态门禁、Shell 语法、全部单测、前端构建、Demo API 冒烟、Live 模式 Stub 冒烟 + Playwright E2E）
 .venv/bin/python -B scripts/ft_verify.py --with-e2e
 
-# 仅运行全部开源契约、核心不变量、零密钥泄露、零 Emoji 与后端单测
-.venv/bin/python -m unittest discover -s tests -v
+# 仅运行全部单元测试（开源契约、核心不变量、Web 控制中心、Live 模式硬化回归）
+.venv/bin/python -B -m unittest discover -s tests -v
 
 # 手动运行提交前安全检查钩子
 bash scripts/git-hooks/pre-commit
 ```
 
-详细部署、反向代理、定时任务与灾备恢复演练请参阅 [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) 与 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)。
+详细部署、反向代理、宿主机定时任务与灾备恢复演练请参阅 [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) 与 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)。
 
 ---
 

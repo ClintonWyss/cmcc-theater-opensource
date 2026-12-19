@@ -1,6 +1,6 @@
 # System Architecture
 
-## End-to-End Zero-Rating (302) Playback Architecture
+## End-to-End Official CDN 302 Direct Playback Architecture
 
 This project implements a decoupled, zero-bandwidth-relay home theater pipeline built on **China Mobile Cloud Drive (CMCC 139)**, **Cloud Auto Save X (CASX)**, **OpenList**, and **PanSou**:
 
