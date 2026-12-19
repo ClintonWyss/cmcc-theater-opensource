@@ -22,7 +22,7 @@ from typing import Any
 from playwright.sync_api import Page, sync_playwright
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
-SCREENSHOT_DIR = REPO_ROOT / "docs" / "screenshots"
+SCREENSHOT_DIR = pathlib.Path(os.environ.get("FT_E2E_SCREENSHOT_DIR", str(REPO_ROOT / "docs" / "screenshots")))
 BASE_URL = os.environ.get("FT_E2E_URL", "http://127.0.0.1:18088")
 
 # Comprehensive Unicode Emoji & pictograph detection regex
