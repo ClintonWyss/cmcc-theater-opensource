@@ -161,6 +161,7 @@ FT_WEB_DEMO_MODE=true FT_WEB_PORT=8080 \
 ├── .dockerignore                      # 隔离构建上下文，避免误打包本地缓存与密钥
 ├── .gitignore                         # 严格忽略密钥、运行态、影片索引、数据库与日志
 ├── LICENSE                            # MIT License
+├── FEATURE_MAP.md                     # 用户视角功能地图、接口契约与一键验收手册
 ├── docker/
 │   ├── docker-compose.yml             # 全套核心服务 + ft-web 网页控制中心 (+ 可选边缘反代)
 │   ├── docker-compose.playback-pilot.yml  # 独立测试播放通道侧车
@@ -183,8 +184,11 @@ FT_WEB_DEMO_MODE=true FT_WEB_PORT=8080 \
 │   ├── checks/                        # 系统 50 项模块化体检
 │   ├── client/                        # 控制端辅助 CLI、提醒转发与离线监控
 │   ├── git-hooks/                     # 提交前语法、密钥防泄露与契约单测钩子
+│   ├── ft_contract_lint.py            # 脱敏/私有路径/SyntaxWarning/零 Emoji 静态门禁
+│   ├── ft_verify.py                   # 一键 6 阶段确定性验收 CLI（支持 --with-e2e / --json）
 │   └── ft_*.py / casx_*.py            # 片库同步、防误删守卫、追更补源、字幕海报与加密备份脚本
 ├── tests/
+│   ├── test_core_invariants.py        # 脱敏核心不变量与静态门禁红灯拦截回归测试
 │   ├── test_opensource_contract.py    # 开源契约、零密钥泄露与零 Emoji 回归测试
 │   └── test_web_console.py            # 网页登录、只读保护门禁、密码隐藏与受控操作测试
 └── docs/
@@ -199,11 +203,11 @@ FT_WEB_DEMO_MODE=true FT_WEB_PORT=8080 \
 ## 测试与安全验收
 
 ```bash
-# 运行全部开源契约、零密钥泄露、零 Emoji 与后端单测
-.venv/bin/python -m unittest discover -s tests -v
+# 推荐：一键运行全链路 6 阶段验收（静态门禁、Shell 语法、20 项单测、前端构建、Demo API 冒烟 + Playwright E2E）
+.venv/bin/python -B scripts/ft_verify.py --with-e2e
 
-# 运行 Playwright 端到端体验与零 Emoji 页面断言（需先启动演示模式服务）
-FT_E2E_URL=http://127.0.0.1:8080 .venv/bin/python web/e2e/verify_and_capture.py
+# 仅运行全部开源契约、核心不变量、零密钥泄露、零 Emoji 与后端单测
+.venv/bin/python -m unittest discover -s tests -v
 
 # 手动运行提交前安全检查钩子
 bash scripts/git-hooks/pre-commit
