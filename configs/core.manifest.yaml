@@ -1,5 +1,5 @@
 schema: cmcc-theater.core.manifest.v1
-version: "1.2.1"
+version: "1.2.2"
 description: >-
   Minimal core boundary required for single-drive (CMCC 139) 302 direct-play theater,
   atomic STRM publishing with anti-mass-delete gate, unified content filtering,
@@ -34,6 +34,8 @@ modules:
     - scripts/casx_autopilot.py
     - scripts/ft_varietygate.py
   scheduling_and_observability:
+    - scripts/lib/ft_hash_dedup.py
+    - scripts/ft_hash_dedup.py
     - scripts/ft_scheduler_guard.py
     - scripts/ft_worker.py
     - scripts/ft_healthcheck.py

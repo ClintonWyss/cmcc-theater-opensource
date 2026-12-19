@@ -2,6 +2,15 @@
 
 All notable changes to CMCC Cloud Theater are documented in this file.
 
+## [1.2.2] - 2026-12-19
+
+### Added
+- **3-Layer Content-Hash Dedup & Cloud Staging TTL GC (`scripts/lib/ft_hash_dedup.py`, `scripts/ft_hash_dedup.py`)**:
+  - **Layer 1 (Full-Tree Fingerprint Aggregation)**: Recursively scans the entire cloud theater root via native 139 API (`contentHash` SHA-256 + `size`), covering both formal directories (`电影`/`电视剧`/`动漫`) and all staging/quarantine directories (`_incoming`, `.去重隔离_*`, `.受限补源复核`, `_quarantine`, `stall-dup-*`).
+  - **Layer 2 (Theater-Specific Keep Priority & Conflict Protection Red Line)**: Replaces naive "keep newest" with deterministic priority (`Formal Canonical {tmdb-xxx} + SxxExx` > `Formal Standard` > `Non-Formal Staging`, preferring clean ASCII punctuation and older established copies to preserve watch history). Automatically removes non-formal duplicates and same-work exact-hash copies, while failing closed to `_fill/hash_dedup_conflicts.json` whenever identical hashes appear across two different formal TMDB directories.
+  - **Layer 3 (Cloud Staging TTL Automatic GC)**: Immediately reclaims staging directories whose files are 100% hash-covered in the formal library, reclaims expired orphan staging units (`staging_ttl_days`, default 7 days) with zero active relay/CASX references, cleans emptied staging subdirectories, and protects unique unpromoted restricted-review replacements by default (`protect_restricted_review: true`).
+- **Pipeline, Worker & Policy Integration**: Wired `2b.hash_dedup_gc` into `scripts/ft_morning_pipeline.py`, added `hash_dedup` job to `scripts/ft_worker.py`, added `hash_dedup` config block to `configs/policy/ft_policy.example.json`, hardened `scripts/ft_strm_publish.py` staging skip prefixes, and added `tests/test_v122_hash_dedup_and_staging_gc.py`.
+
 ## [1.2.1] - 2026-12-19
 
 ### Fixed

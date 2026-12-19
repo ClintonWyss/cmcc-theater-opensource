@@ -26,6 +26,7 @@ def main() -> int:
         "ft_worker",
         "ft_chart_sync",
         "ft_transit_gc",
+        "ft_hash_dedup",
         "ft_strm_publish",
     ]
     for sub, prefix in (("scripts/lib", "lib"), ("scripts/checks", "checks")):

@@ -467,6 +467,7 @@ def _run_pipeline_body():
     step("1b.media_cleaner", "ft_media_cleaner.py", "--apply", timeout=600, needs=("1a.maintain",))
     step("1c.empty_dirs", "ft_empty_dirs.py", "--apply", timeout=300, needs=("1a.maintain",))
     run_step("2.dup_clean", ["/bin/bash", "scripts/ft_dup_weekly.sh"], timeout=1800, needs=("1a.maintain",))
+    step("2b.hash_dedup_gc", "ft_hash_dedup.py", "--apply", timeout=900, accepted=(0, 75), needs=("1a.maintain",))
     step("3a.completed_scan", "ft_completed_scan.py", "--apply", timeout=600, needs=("1a.maintain",))
     step("3a2.unban", "ft_unban.py", "--limit", "30", timeout=600, accepted=(0, 75), needs=("3a.completed_scan",))
     step("3a3.rebound_guard", "ft_rebound_guard.py", "--apply", timeout=600, needs=("3a.completed_scan",))

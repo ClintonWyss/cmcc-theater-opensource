@@ -266,7 +266,7 @@ def _manager_succeeded_dirs(stdout):
     return None  # Compatible with an older manager during a staged deployment.
 
 
-_HARD_SKIP_RAW_DIRS = frozenset({"_incoming", "_quarantine", ".去重隔离"})
+_HARD_SKIP_RAW_DIRS = frozenset({"_incoming", "_quarantine", ".去重隔离", ".受限补源复核", "受限补源暂存"})
 
 
 def _scan_raw(raw_root):
@@ -280,7 +280,7 @@ def _scan_raw(raw_root):
             d for d in ds
             if not d.startswith(".")
             and d not in _HARD_SKIP_RAW_DIRS
-            and not d.startswith("stall-dup-")
+            and not d.startswith(("stall-dup-", "去重隔离", "受限补源"))
         ]
         rel_dir = os.path.relpath(dp, raw_root).replace(os.sep, "/")
         if rel_dir == ".":

@@ -1,5 +1,5 @@
 schema: cmcc-theater.addons.manifest.v1
-version: "1.2.1"
+version: "1.2.2"
 description: >-
   Optional addons outside the minimal 139 core stack. Each addon is opt-in and can be
   disabled or ignored without breaking core 302 playback, STRM publishing, or ft-web.

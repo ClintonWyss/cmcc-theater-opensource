@@ -78,5 +78,12 @@
     "Sample Show Canonical": [
       "Sample Show Working Title"
     ]
+  },
+  "hash_dedup": {
+    "enabled": true,
+    "staging_ttl_days": 7,
+    "protect_restricted_review": true,
+    "include_non_video": false,
+    "workers": 4
   }
 }

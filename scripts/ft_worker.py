@@ -27,6 +27,7 @@ import ft_scheduler_guard  # noqa: E402
 JOB_ALLOWLIST: dict[str, list[str]] = {
     "healthcheck": [sys.executable, str(SCRIPTS_DIR / "ft_healthcheck.py"), "--json"],
     "transit_gc": [sys.executable, str(SCRIPTS_DIR / "ft_transit_gc.py"), "--apply", "--json"],
+    "hash_dedup": [sys.executable, str(SCRIPTS_DIR / "ft_hash_dedup.py"), "--apply", "--json"],
     "chart_sync": [sys.executable, str(SCRIPTS_DIR / "ft_chart_sync.py"), "--dry-run", "--json"],
     "strm_publish": [sys.executable, str(SCRIPTS_DIR / "ft_strm_publish.py"), "--full", "--no-hooks"],
     "naming_audit": [sys.executable, str(SCRIPTS_DIR / "ft_naming_audit.py")],
