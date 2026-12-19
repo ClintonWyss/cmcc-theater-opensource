@@ -333,7 +333,7 @@ def _fits_casx_pattern(pat):
 
 
 def build_missing_whitelist_pattern(min_ep_exclusive, max_ep_inclusive, sample_files=None):
-    """生成仅精确匹配 (min_ep_exclusive < ep <= max_ep_inclusive) 正片视频的紧凑白名单正则（严格 <=180 字符且不含 \.）。"""
+    r"""生成仅精确匹配 (min_ep_exclusive < ep <= max_ep_inclusive) 正片视频的紧凑白名单正则（严格 <=180 字符且不含 \.）。"""
     lo = int(min_ep_exclusive) + 1
     hi = int(max_ep_inclusive)
     if lo <= 0 or hi < lo or (hi - lo + 1) > 50:

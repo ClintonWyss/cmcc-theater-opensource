@@ -49,9 +49,9 @@ jobs:
           npm ci --no-audit --no-fund
           npm run build
 
-      - name: Verify Python bytecode compilation and shell syntax
+      - name: Verify Python bytecode compilation (strict SyntaxWarning), contract lint, and shell syntax
         run: |
-          python - << 'PY'
+          python -W error::SyntaxWarning - << 'PY'
           import pathlib, py_compile
           ignored = {".git", "__pycache__", ".venv", "venv", "node_modules", "dist"}
           count = 0
@@ -66,6 +66,7 @@ jobs:
             bash -n "$f"
           done
           echo "bash -n passed for all tracked shell scripts."
+          python -W error::SyntaxWarning scripts/ft_contract_lint.py
 
       - name: Run unit, contract, zero-leak, and zero-emoji tests
         run: python -m unittest discover -s tests -v

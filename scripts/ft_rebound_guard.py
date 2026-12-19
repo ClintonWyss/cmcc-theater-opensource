@@ -45,7 +45,7 @@ def ep_pair(name, path=""):
 
 
 def _safe_regex_literal(text):
-    """构造免疫 CASX PATCH 二次转义的字面量（用 [.] 代替 \.，保留普通空格）。"""
+    r"""构造免疫 CASX PATCH 二次转义的字面量（用 [.] 代替 \.，保留普通空格）。"""
     out = []
     for ch in str(text or ""):
         if ch == ".":
