@@ -494,25 +494,57 @@ def sanitize_and_normalize_package(
 
 # -------------------- Three-Drive Source Helpers --------------------
 
-def search_pansou_3drives(title: str, blocked_kw: list[str] | None = None, timeout: int = 20) -> dict:
-    """Strictly 3 drives (mobile/139, guangya, 115) + magnet/ed2k; UTF-8 errors='replace' safe."""
-    u = PANSOU_API + "?kw=" + urllib.parse.quote(title) + "&res=all"
-    with _NO_PROXY.open(urllib.request.Request(u), timeout=timeout) as r:
-        raw = r.read().decode("utf-8", "replace")
-    merged = ((json.loads(raw).get("data") or {}).get("merged_by_type") or {})
+def search_pansou_3drives(
+    title: str,
+    blocked_kw: list[str] | None = None,
+    timeout: int = 20,
+    *,
+    aliases: list[str] | None = None,
+    year: int | None = None,
+) -> dict:
+    """Strictly 3 drives (mobile/139, guangya, 115) + magnet/ed2k; supports alias expansion with year guard."""
+    queries = [title] + [a for a in (aliases or []) if a and a != title]
     out = {"mobile": [], "guangya": [], "115": [], "magnet": [], "ed2k": []}
-    for k in out:
-        for it in (merged.get(k) or []):
-            note = str(it.get("note") or "")
-            url = str(it.get("url") or "").strip()
-            if not url or is_blocked_release_text(note, blocked_kw):
-                continue
-            out[k].append({
-                "url": url,
-                "password": str(it.get("password") or it.get("pwd") or "").strip(),
-                "note": note[:120],
-                "datetime": str(it.get("datetime") or ""),
-            })
+    seen_urls: dict[str, set[str]] = {k: set() for k in out}
+    first_exc: Exception | None = None
+    any_ok = False
+    for q_idx, kw in enumerate(queries):
+        u = PANSOU_API + "?kw=" + urllib.parse.quote(kw) + "&res=all"
+        try:
+            with _NO_PROXY.open(urllib.request.Request(u), timeout=timeout) as r:
+                raw = r.read().decode("utf-8", "replace")
+            merged = ((json.loads(raw).get("data") or {}).get("merged_by_type") or {})
+            any_ok = True
+        except Exception as exc:
+            if first_exc is None:
+                first_exc = exc
+            continue
+        short_alias = (q_idx > 0 and len(kw.strip()) <= 2)
+        for k in out:
+            for it in (merged.get(k) or []):
+                note = str(it.get("note") or "")
+                url = str(it.get("url") or "").strip()
+                if not url or url in seen_urls[k] or is_blocked_release_text(note, blocked_kw):
+                    continue
+                if re.search(r"有声剧|有声书|广播剧|电子书|小说", note):
+                    continue
+                if q_idx > 0:
+                    if kw.lower() not in note.lower():
+                        continue
+                    if short_alias:
+                        if year is not None and str(year) not in note:
+                            continue
+                        if not re.search(rf"(?:^|[\s《【\[])({re.escape(kw)})(?=$|[\s\(（\]】》])", note):
+                            continue
+                seen_urls[k].add(url)
+                out[k].append({
+                    "url": url,
+                    "password": str(it.get("password") or it.get("pwd") or "").strip(),
+                    "note": note[:120],
+                    "datetime": str(it.get("datetime") or ""),
+                })
+    if not any_ok and first_exc is not None:
+        raise first_exc
     return out
 
 
@@ -1134,6 +1166,7 @@ def enqueue_relay_job(
     reason: str = "manual",
     episodes: list[int] | None = None,
     is_anime: bool | None = None,
+    aliases: list[str] | None = None,
 ) -> dict:
     """Idempotently enqueue a Tier 2/3 relay job with multi-source fallback candidates.
     `episodes` scopes TV补齐 to the missing episode numbers only (no whole-season re-download)."""
@@ -1166,27 +1199,76 @@ def enqueue_relay_job(
                     "episodes": existing.get("episodes") or [],
                 }
 
-    fb_list: list[dict] = list(fallback_sources or [])
+    def _src_sig(url: str) -> str:
+        u = str(url or "").strip()
+        m_btih = re.search(r"xt=urn:btih:([A-Za-z0-9]+)", u, re.I)
+        if m_btih:
+            return "btih:" + m_btih.group(1).lower()
+        return u.lower()
+
+    # Exclude known-bad source URLs that failed permanently for this title within the last 14 days
+    _bad_sigs: set[str] = set()
+    _perm_fail_markers = (
+        "movie_too_small", "guangya_share_no_valid_video", "no_valid_video",
+        "wrong_media", "size_too_small", "invalid_share", "share_expired",
+    )
+    _cutoff_day = (datetime.date.today() - datetime.timedelta(days=14)).isoformat()
+    for _ex in (ledger.get("jobs") or {}).values():
+        if _ex.get("state") not in ("FAILED", "VERIFY_FAILED", "FINAL_VERIFY_FAILED"):
+            continue
+        _created = str(_ex.get("created_at") or _ex.get("updated_at") or "")[:10]
+        if _created and _created < _cutoff_day:
+            continue
+        _same_t = bool(tmdb_id and _ex.get("tmdb_id") == tmdb_id and _ex.get("media_type") == media_type)
+        _same_n = (str(_ex.get("title") or "").strip() == str(title).strip() and _ex.get("media_type") == media_type)
+        if not (_same_t or _same_n):
+            continue
+        _rsn = str(_ex.get("last_error") or _ex.get("reason") or _ex.get("error") or "")
+        if any(mk in _rsn for mk in _perm_fail_markers):
+            if _ex.get("source_url"):
+                _bad_sigs.add(_src_sig(_ex["source_url"]))
+            for _ts in (_ex.get("tried_sources") or []):
+                if isinstance(_ts, dict) and _ts.get("url"):
+                    _bad_sigs.add(_src_sig(_ts["url"]))
+
+    fb_list: list[dict] = [x for x in (fallback_sources or []) if _src_sig(x.get("url", "")) not in _bad_sigs]
     if source_mode == "auto":
-        ps = search_pansou_3drives(title, (policy.get("quality_gate") or {}).get("blocked_release_keywords"))
-        for g in ps.get("guangya", [])[:3]:
-            fb_list.append({"mode": "guangya_share", "url": g["url"], "password": g.get("password", "")})
-        # 115 share links are kept as fallback candidates only when a 115 share restore
-        # implementation is enabled; 115 magnet/ed2k remain supported via 115_offline.
+        _eff_aliases = list(aliases) if aliases is not None else []
+        if not _eff_aliases:
+            try:
+                from lib.ft_content_filter import expand_title_aliases as _exp_al
+                _eff_aliases = _exp_al(title)[1:]
+            except Exception:
+                _eff_aliases = []
+        ps = search_pansou_3drives(
+            title,
+            (policy.get("quality_gate") or {}).get("blocked_release_keywords"),
+            aliases=_eff_aliases,
+            year=year,
+        )
+        for g in ps.get("guangya", [])[:4]:
+            if _src_sig(g.get("url", "")) not in _bad_sigs:
+                fb_list.append({"mode": "guangya_share", "url": g["url"], "password": g.get("password", "")})
         for e in ps.get("ed2k", [])[:2]:
-            fb_list.append({"mode": "115_offline", "url": e["url"], "password": ""})
+            if _src_sig(e.get("url", "")) not in _bad_sigs:
+                fb_list.append({"mode": "115_offline", "url": e["url"], "password": ""})
         if not fb_list:
-            for m in ps.get("magnet", [])[:3]:
-                fb_list.append({"mode": "guangya_offline", "url": m["url"], "password": ""})
+            for m in ps.get("magnet", [])[:4]:
+                if _src_sig(m.get("url", "")) not in _bad_sigs:
+                    fb_list.append({"mode": "guangya_offline", "url": m["url"], "password": ""})
         if not fb_list:
             for m in ps.get("magnet", [])[:2]:
-                fb_list.append({"mode": "115_offline", "url": m["url"], "password": ""})
+                if _src_sig(m.get("url", "")) not in _bad_sigs:
+                    fb_list.append({"mode": "115_offline", "url": m["url"], "password": ""})
         if not fb_list:
-            return {"ok": False, "error": "no_tier2_or_tier3_source_found", "title": title}
+            err_code = "all_sources_previously_failed" if _bad_sigs else "no_tier2_or_tier3_source_found"
+            return {"ok": False, "error": err_code, "title": title, "skipped_bad_sources": len(_bad_sigs)}
         first = fb_list.pop(0)
         source_mode = first["mode"]
         source_url = first["url"]
         source_password = first.get("password", "")
+    elif source_url and _src_sig(source_url) in _bad_sigs:
+        return {"ok": False, "error": "source_previously_failed", "title": title, "skipped_bad_sources": len(_bad_sigs)}
 
     jid = f"relay_{time.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
     job = {
@@ -1495,11 +1577,26 @@ def execute_relay_job(
         is_anime=bool(job_is_anime), episodes=job.get("episodes") or None,
     )
     if not san["ok"]:
+        _fail_local_cleaned = False
+        try:
+            if local_job_dir.exists() and TRANSIT_ROOT.resolve() in local_job_dir.resolve().parents:
+                shutil.rmtree(local_job_dir)
+                _fail_local_cleaned = True
+        except Exception as _ce:
+            log(f"failed-job local cleanup err: {type(_ce).__name__}")
+        _fail_cloud_cleaned = False
+        if cloud_transit_dir:
+            try:
+                _fail_cloud_cleaned = safe_remove_cloud_transit(cloud_transit_dir)
+            except Exception:
+                _fail_cloud_cleaned = False
         job["state"] = "FAILED"
         job["last_error"] = san["reason"]
+        job["local_cleaned"] = _fail_local_cleaned
+        job["cloud_cleaned"] = _fail_cloud_cleaned
         job["updated_at"] = _now_iso()
         save_ledger(ledger)
-        return {"ok": False, "job_id": job_id, "state": "FAILED", "sanitize": san}
+        return {"ok": False, "job_id": job_id, "state": "FAILED", "sanitize": san, "local_cleaned": _fail_local_cleaned}
 
     # Step 3: 139 Native Multipart Upload to /139/家庭影院/_incoming/<job_id>/
     job["state"] = "UPLOADING"

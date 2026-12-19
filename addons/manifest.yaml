@@ -1,0 +1,77 @@
+schema: cmcc-theater.addons.manifest.v1
+version: "1.2.0"
+description: >-
+  Optional addons outside the minimal 139 core stack. Each addon is opt-in and can be
+  disabled or ignored without breaking core 302 playback, STRM publishing, or ft-web.
+
+addons:
+  - id: multi-drive-relay
+    name: Multi-Drive Nightly Relay & Transit GC
+    enabled_by_default: false
+    boundary: host-or-worker
+    description: >-
+      Supplements missing episodes or movies using secondary drives (e.g. guangya / 115)
+      mounted in OpenList, sanitizes packages locally in FT_TRANSIT_DIR, uploads to 139,
+      and auto-reclaims failed/expired transit directories.
+    scripts:
+      - scripts/ft_relay_pipeline.py
+      - scripts/ft_offline_waterfall.py
+      - scripts/ft_transit_gc.py
+    policy_keys:
+      - relay_pipeline
+
+  - id: tg-channel-listener
+    name: Telegram Public Channel Intake Listener
+    enabled_by_default: false
+    boundary: host
+    description: >-
+      Polls configured Telegram public channel previews for new 139 share links with
+      durable pending queue, TMDB identity checks, and unified content filter enforcement.
+    scripts:
+      - scripts/ft_tglistener.py
+      - scripts/casx_bulk.py
+    policy_keys:
+      - tglistener_auto_movie_enabled
+      - content_filter
+
+  - id: lucky-edge-proxy
+    name: Lucky Edge HTTPS Reverse Proxy
+    enabled_by_default: false
+    boundary: compose-profile
+    compose_profile: edge
+    description: Optional edge TLS/DDNS reverse proxy container (`--profile edge`).
+    scripts:
+      - configs/reverse-proxy/
+
+  - id: playback-pilot
+    name: Isolated Playback Pilot Sidecar
+    enabled_by_default: false
+    boundary: compose-file
+    compose_file: docker/docker-compose.playback-pilot.yml
+    description: Optional isolated `/pilot/` sidecar for playback regression testing.
+    scripts:
+      - scripts/ft_playback_pilot.py
+
+  - id: feishu-vod-bot
+    name: Feishu Personal DM On-Demand & Alerts
+    enabled_by_default: false
+    boundary: host
+    description: Optional personal Feishu DM notification outbox and on-demand VOD helper.
+    scripts:
+      - scripts/ft_feishu_vod.py
+      - scripts/ft_nas_alert.py
+      - scripts/lib/ft_personal_outbox.py
+    required_env:
+      - FEISHU_APP_ID
+      - FEISHU_APP_SECRET
+
+  - id: offsite-age-backup
+    name: Keyless Offsite Age Encrypted Backup
+    enabled_by_default: false
+    boundary: host-and-client
+    description: Encrypts configuration and SQLite snapshots using only an age public key.
+    scripts:
+      - scripts/ft_backup_export.py
+      - scripts/client/ft_offsite_sync.py
+    policy_keys:
+      - offsite_config_backup_enabled

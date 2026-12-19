@@ -77,6 +77,21 @@ def _active_job_ids(ledger_path: Path = LEDGER_PATH) -> set[str]:
     return active
 
 
+def _terminal_job_ids(ledger_path: Path = LEDGER_PATH) -> dict[str, str]:
+    term: dict[str, str] = {}
+    if not ledger_path.is_file():
+        return term
+    try:
+        d = json.loads(ledger_path.read_text(encoding="utf-8"))
+        for jid, job in (d.get("jobs") or {}).items():
+            st = str(job.get("state") or "")
+            if st in ("FAILED", "PUBLISHED", "DONE", "COMPLETED", "CANCELLED"):
+                term[str(jid)] = st
+    except Exception:
+        pass
+    return term
+
+
 def _pipeline_lock_busy() -> bool:
     if not PIPELINE_LOCK.exists():
         return False
@@ -113,6 +128,7 @@ def scan_and_clean(
         return {"ok": True, "root": str(root_res), "apply": apply, "candidates": [], "deleted": [], "reclaimed_bytes": 0}
 
     active_ids = _active_job_ids(ledger_path)
+    terminal_ids = _terminal_job_ids(ledger_path)
     lock_busy = _pipeline_lock_busy()
     candidates = []
     deleted = []
@@ -127,8 +143,15 @@ def scan_and_clean(
         if entry.name in active_ids or (lock_busy and age_h < max_age_hours * 2):
             skipped_active.append({"name": entry.name, "age_h": age_h, "bytes": nbytes})
             continue
-        if latest_mtime < cutoff:
-            rec = {"name": entry.name, "path": str(entry), "age_h": age_h, "bytes": nbytes}
+        term_state = terminal_ids.get(entry.name) if not lock_busy else None
+        if latest_mtime < cutoff or term_state:
+            rec = {
+                "name": entry.name,
+                "path": str(entry),
+                "age_h": age_h,
+                "bytes": nbytes,
+                "reason": f"terminal_state:{term_state}" if (term_state and latest_mtime >= cutoff) else "expired_age",
+            }
             candidates.append(rec)
             if apply:
                 if entry.is_dir() and not entry.is_symlink():

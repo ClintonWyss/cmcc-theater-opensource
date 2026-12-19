@@ -23,14 +23,60 @@
   "stale_gap_review_registry": {},
   "relay_pipeline": {
     "enabled": true,
-    "allowed_providers": ["139", "secondary", "115"],
+    "allowed_providers": [
+      "139",
+      "secondary",
+      "115"
+    ],
     "daily_write_limit_gib": 150,
     "min_free_pause_gib": 100,
     "min_free_resume_gib": 150,
     "tertiary_daily_max_jobs": 5,
     "night_window_start": "00:15",
     "night_window_end": "06:30",
-    "chunk_size_mib": 100
+    "chunk_size_mib": 100,
+    "quality_gate": {
+      "movie_cn_min_rating": 6.5,
+      "movie_foreign_min_rating": 7.0,
+      "movie_min_votes": 5000,
+      "tv_cn_min_rating": 6.8,
+      "tv_foreign_min_rating": 7.5,
+      "allow_unrated_movie": false,
+      "allow_unrated_hot_cn_tv": true,
+      "unrated_hot_cn_tv_max_age_days": 45
+    },
+    "auto_approve": {
+      "enabled": true,
+      "tv_cn_min_rating": 7.2,
+      "tv_foreign_min_rating": 7.8,
+      "exclude_micro_drama": true,
+      "tv_tier1_auto_chase": true,
+      "tv_tier23_completed_only": true,
+      "allow_unrated_hot_cn_tv": true,
+      "unrated_hot_cn_tv_daily_quota": 4,
+      "tv_tier23_allow_ongoing_hot_cn": true,
+      "tv_tier23_ongoing_daily_quota": 3
+    }
   },
-  "notes": "Copy to ft_policy.json at the repository root and customize thresholds as needed."
+  "notes": "Copy to ft_policy.json at the repository root and customize thresholds as needed.",
+  "content_filter": {
+    "enabled": true,
+    "blocked_genre_ids": [
+      99,
+      10763,
+      10764,
+      10767
+    ],
+    "preserve_anime_without_variety": true,
+    "whitelist_titles": [],
+    "whitelist_tmdb_ids": [],
+    "blacklist_titles": [],
+    "blacklist_tmdb_ids": [],
+    "blocked_keywords": []
+  },
+  "title_aliases": {
+    "Sample Show Canonical": [
+      "Sample Show Working Title"
+    ]
+  }
 }

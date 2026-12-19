@@ -136,7 +136,15 @@ def share_id(u):
 
 def note_bad(note):
     n = note or ""
-    return any(b in n for b in BLACK)
+    if any(b in n for b in BLACK):
+        return True
+    try:
+        from lib.ft_content_filter import is_blocked_content as _bulk_is_blocked
+        if _bulk_is_blocked(title=n, note=n):
+            return True
+    except Exception:
+        pass
+    return False
 
 def link_score(l):
     n = l.get("note") or ""
@@ -619,6 +627,16 @@ def _make_from_resolved(note, u, r, state, known, used_sids, tag):
         from lib.ft_common import is_blocked_variety_or_doc as _is_var_doc
         if _is_var_doc(_meta):
             log(f"[TMDB-Genre 拦截] {tag} 跳过纪录片/综艺 {name} (genres={_meta.get('genre_ids')})")
+            return 0
+        from lib.ft_content_filter import evaluate_content as _bulk_eval_cf
+        _cf_blk, _cf_rsn = _bulk_eval_cf(title=name, note=note or name, meta=_meta, media_type=("movie" if cat == "movie" else "tv"))
+        if _cf_blk:
+            log(f"[Content-Filter 拦截] {tag} 跳过非正片/黑名单 {name} ({_cf_rsn})")
+            return 0
+        from lib.ft_content_filter import evaluate_content as _bulk_eval_cf
+        _cf_blk, _cf_rsn = _bulk_eval_cf(title=name, note=note or name, meta=_meta, media_type=("movie" if cat == "movie" else "tv"))
+        if _cf_blk:
+            log(f"[Content-Filter 拦截] {tag} 跳过非正片/黑名单 {name} ({_cf_rsn})")
             return 0
         _yr = _meta.get("year") if _meta else None
         _tid_m = _meta.get("tmdb_id") if _meta else None

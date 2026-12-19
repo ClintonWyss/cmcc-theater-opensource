@@ -275,6 +275,24 @@ def main():
                 if bulk.note_bad(note):
                     skip.add(sid)
                     continue
+                try:
+                    from lib.ft_content_filter import evaluate_content as _tg_eval_cf
+                    _cf_blk, _cf_rsn = _tg_eval_cf(title=note, note=note)
+                    if _cf_blk:
+                        log(f"[{ch}] 跳过(内容过滤 {_cf_rsn}): {note[:44]}")
+                        skip.add(sid)
+                        continue
+                except Exception:
+                    pass
+                try:
+                    from lib.ft_content_filter import evaluate_content as _tg_eval_cf
+                    _cf_blk, _cf_rsn = _tg_eval_cf(title=note, note=note)
+                    if _cf_blk:
+                        log(f"[{ch}] 跳过(内容过滤 {_cf_rsn}): {note[:44]}")
+                        skip.add(sid)
+                        continue
+                except Exception:
+                    pass
                 if _yg:
                     try:
                         old, year = _yg.is_old(note)
@@ -352,7 +370,7 @@ def main():
                     existing_editions.setdefault(ek, task.get("id"))
         _live_strm = STRM_DIR if os.path.dirname(os.path.abspath(TGL_STATE)) == os.path.abspath(PROJ) else None
         existing_tmdb = build_known_tmdb_keys(tasks=tasks, strm_dir=_live_strm)
-        _tmdb_helper = TMDBHelper() if existing_tmdb else None
+        _tmdb_helper = TMDBHelper() if (existing_tmdb or os.path.exists(DB_PATH)) else None
 
         try:
             resolved = bulk.resolve_batch([item["url"] for item in batch])
@@ -383,25 +401,36 @@ def main():
                 persist()
                 continue
             _cand_tk = ""
-            if existing_tmdb:
-                _tid_hit = extract_tmdb_id(note)
-                _prefer_mt = "movie" if ((r.get("videos") or 0) == 1 and not re.search(r"更新至|更至|连载|集全|全集|第\s*\d+\s*[集话]|S\d{1,2}E\d{1,3}", note, re.I)) else "tv"
-                if not _tid_hit and _tmdb_helper is not None:
-                    try:
-                        _tm = _tmdb_helper.lookup(note, prefer_type=_prefer_mt)
-                        if _tm and _tm.get("tmdb_id"):
-                            _tid_hit = _tm.get("tmdb_id")
-                            _prefer_mt = _tm.get("media_type") or _prefer_mt
-                    except Exception:
-                        pass
-                if _tid_hit:
-                    _cand_tk = tmdb_dedup_key(_tid_hit, media_type=_prefer_mt, raw_title=note)
-                    if _cand_tk and _cand_tk in existing_tmdb:
-                        log(f"[skip-dup-tmdb] 同 TMDB({_cand_tk}) 同季已存在（{existing_tmdb[_cand_tk]}，已入热备池）: {note[:46]}")
-                        skip.add(sid)
-                        remove_candidate(tgl, sid)
-                        persist()
-                        continue
+            _tm = None
+            _prefer_mt = "movie" if ((r.get("videos") or 0) == 1 and not re.search(r"更新至|更至|连载|集全|全集|第\s*\d+\s*[集话]|S\d{1,2}E\d{1,3}", note, re.I)) else "tv"
+            _tid_hit = extract_tmdb_id(note)
+            if _tmdb_helper is not None:
+                try:
+                    _tm = _tmdb_helper.lookup(note, prefer_type=_prefer_mt)
+                    if _tm and _tm.get("tmdb_id"):
+                        _tid_hit = _tid_hit or _tm.get("tmdb_id")
+                        _prefer_mt = _tm.get("media_type") or _prefer_mt
+                except Exception:
+                    _tm = None
+            try:
+                from lib.ft_content_filter import evaluate_content as _tg_eval_cf2
+                _cf_blk2, _cf_rsn2 = _tg_eval_cf2(title=note, note=note, meta=_tm, media_type=_prefer_mt)
+                if _cf_blk2:
+                    log(f"[skip-content-filter] 拦截不入库类别({_cf_rsn2}): {note[:46]}")
+                    skip.add(sid)
+                    remove_candidate(tgl, sid)
+                    persist()
+                    continue
+            except Exception:
+                pass
+            if existing_tmdb and _tid_hit:
+                _cand_tk = tmdb_dedup_key(_tid_hit, media_type=_prefer_mt, raw_title=note)
+                if _cand_tk and _cand_tk in existing_tmdb:
+                    log(f"[skip-dup-tmdb] 同 TMDB({_cand_tk}) 同季已存在（{existing_tmdb[_cand_tk]}，已入热备池）: {note[:46]}")
+                    skip.add(sid)
+                    remove_candidate(tgl, sid)
+                    persist()
+                    continue
             _tg_is_movie = (
                 ((r.get("videos") or 0) == 1 and not re.search(r"更新至|更至|首更|连载|集全|全集|全\s*\d+\s*集|第\s*\d+\s*[集话]|S\d{1,2}E\d{1,3}", note or "", re.I))
                 or (bool(re.search(r"电影|影片", note or "")) and not re.search(r"电视剧|剧集|动漫|动画|国漫|日漫|新番", note or ""))

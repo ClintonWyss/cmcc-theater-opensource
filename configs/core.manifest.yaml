@@ -1,0 +1,50 @@
+schema: cmcc-theater.core.manifest.v1
+version: "1.2.0"
+description: >-
+  Minimal core boundary required for single-drive (CMCC 139) 302 direct-play theater,
+  atomic STRM publishing with anti-mass-delete gate, unified content filtering,
+  53-item healthcheck, and the ft-web management console.
+
+services:
+  required:
+    - cloud-auto-save-x
+    - openlist
+    - ft-webdav
+    - pansou
+    - ft-web
+  optional_decoupled:
+    - name: ft-worker
+      compose_profile: worker
+      purpose: Decoupled container scheduler replacing or complementing host cron via FT_SCHEDULER_OWNER=worker
+
+modules:
+  configuration:
+    - .env.example
+    - configs/policy/ft_policy.example.json
+    - scripts/lib/ft_env.py
+  gateway_and_publish:
+    - configs/nginx/render-nginx.sh
+    - scripts/ft_strm_publish.py
+    - scripts/ft_strm_guard.py
+    - scripts/ft_episode_normalize.py
+  discovery_and_filtering:
+    - scripts/lib/ft_content_filter.py
+    - scripts/lib/ft_tmdb.py
+    - scripts/ft_chart_sync.py
+    - scripts/casx_autopilot.py
+    - scripts/ft_varietygate.py
+  scheduling_and_observability:
+    - scripts/ft_scheduler_guard.py
+    - scripts/ft_worker.py
+    - scripts/ft_healthcheck.py
+    - scripts/checks/core_checks.py
+    - scripts/checks/library_checks.py
+    - scripts/checks/ops_checks.py
+    - scripts/checks/platform_checks.py
+    - scripts/ft_contract_lint.py
+    - scripts/ft_import_smoke.py
+  web_console:
+    - web/backend/
+    - web/frontend/
+    - docker/web/Dockerfile
+    - docker/worker/Dockerfile

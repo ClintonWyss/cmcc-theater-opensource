@@ -87,6 +87,13 @@ def is_variety(text, wl=None):
     m = EPISODE.search(t)
     if m:
         return True, "期次命名"
+    try:
+        from lib.ft_content_filter import evaluate_content as _eval_cf
+        blocked, cf_reason = _eval_cf(title=t, note=t)
+        if blocked:
+            return True, cf_reason
+    except Exception:
+        pass
     return False, ""
 
 

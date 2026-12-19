@@ -67,9 +67,16 @@ jobs:
           done
           echo "bash -n passed for all tracked shell scripts."
           python -W error::SyntaxWarning scripts/ft_contract_lint.py
+          python -W error::SyntaxWarning scripts/ft_import_smoke.py
 
-      - name: Run unit, contract, zero-leak, and zero-emoji tests
-        run: python -m unittest discover -s tests -v
+      - name: Run unit, contract, zero-leak, and zero-emoji tests (0 skipped required)
+        run: |
+          set -o pipefail
+          python -m unittest discover -s tests -v 2>&1 | tee /tmp/unittest.log
+          if grep -Eq 'skipped=[1-9]' /tmp/unittest.log; then
+            echo "CI requires 0 skipped unit tests." >&2
+            exit 1
+          fi
 
       - name: Verify zero secret patterns in tracked files
         run: |
@@ -119,21 +126,40 @@ jobs:
           docker compose -f docker/docker-compose.yml config -q
           FT_HOST_LAN_IP=192.0.2.10 docker compose -f docker/docker-compose.yml config -q
           docker compose -f docker/docker-compose.yml --profile edge config -q
+          docker compose -f docker/docker-compose.yml --profile worker config -q
           docker compose -f docker/docker-compose.playback-pilot.yml config -q
-          # Verify zero duplicate host port bindings in rendered compose config
+          # Verify zero duplicate host port bindings across ALL services in rendered compose config
           for lan_ip in "" "127.0.0.1" "192.0.2.10"; do
-            FT_HOST_LAN_IP="$lan_ip" docker compose -f docker/docker-compose.yml config --format json | python3 -c '
+            FT_HOST_LAN_IP="$lan_ip" docker compose -f docker/docker-compose.yml --profile worker config --format json | python3 -c '
           import json, sys
           doc = json.load(sys.stdin)
+          seen = {}
           for svc, cfg in (doc.get("services") or {}).items():
-              seen = set()
               for p in (cfg.get("ports") or []):
                   key = (p.get("host_ip"), str(p.get("published")), p.get("protocol", "tcp"))
-                  assert key not in seen, f"Duplicate port binding in {svc}: {key}"
-                  seen.add(key)
+                  assert key not in seen, f"Duplicate host port binding {key}: {seen[key]} vs {svc}"
+                  seen[key] = svc
           '
           done
-          echo "docker compose config passed for default, 127.0.0.1, and 192.0.2.10."
+          echo "docker compose config passed for default, worker, edge, 127.0.0.1, and 192.0.2.10."
+
+      - name: Build and smoke-test ft-worker Docker image
+        run: |
+          docker build -f docker/worker/Dockerfile -t ft-worker-ci .
+          TMP_WK=$(mktemp -d /tmp/ft-worker-smoke.XXXXXX)
+          chmod 0777 "$TMP_WK"
+          docker run --rm \
+            -v "$TMP_WK:/app/_fill:rw" \
+            -e FT_SCHEDULER_OWNER=worker \
+            ft-worker-ci \
+            python3 /app/scripts/ft_worker.py --once --dry-run --json
+          docker run --rm \
+            -v "$TMP_WK:/app/_fill:rw" \
+            -e FT_SCHEDULER_OWNER=worker \
+            ft-worker-ci \
+            python3 /app/scripts/ft_worker.py --health --json
+          rm -rf "$TMP_WK"
+          docker rmi ft-worker-ci || true
 
       - name: Build ft-web Docker image
         run: docker build -f docker/web/Dockerfile -t ft-web-ci .

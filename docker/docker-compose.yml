@@ -294,6 +294,57 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  ft-worker:
+    profiles: ["worker"]
+    build:
+      context: ..
+      dockerfile: docker/worker/Dockerfile
+    image: cmcc-theater/ft-worker:latest
+    container_name: ft-worker
+    restart: unless-stopped
+    stop_grace_period: 20s
+    user: "${PUID:-1000}:${PGID:-1000}"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    cpus: 1.0
+    pids_limit: 96
+    networks:
+      - ft-net
+    dns:
+      - "${FT_DNS_PRIMARY:-223.5.5.5}"
+      - "${FT_DNS_SECONDARY:-119.29.29.29}"
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - FT_BASE_DIR=/app
+      - FT_SCHEDULER_OWNER=${FT_SCHEDULER_OWNER:-worker}
+      - FT_WORKER_INTERVAL_SEC=${FT_WORKER_INTERVAL_SEC:-900}
+      - FT_WORKER_JOBS=${FT_WORKER_JOBS:-healthcheck,transit_gc}
+      - FT_CASX_URL=http://cloud-auto-save-x:5115/api
+      - FT_CASX_ORIGIN=http://cloud-auto-save-x:5115
+      - FT_OPENLIST_URL=http://openlist:5244
+      - FT_WEBDAV_URL=http://ft-webdav:5244
+      - FT_PANSOU_URL=http://pansou:80
+    volumes:
+      - ../_fill:/app/_fill:rw
+      - ../strm_raw:/app/strm_raw:ro
+      - ../strm:/app/strm:rw
+      - ../runtime/_ft_transit:/app/runtime/_ft_transit:rw
+      - ../ft_policy.json:/app/ft_policy.json:ro
+    healthcheck:
+      test: ["CMD", "python3", "/app/scripts/ft_worker.py", "--health"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
 networks:
   ft-net:
     name: cmcc-theater_ft-net

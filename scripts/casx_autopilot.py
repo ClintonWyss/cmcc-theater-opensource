@@ -52,12 +52,15 @@ from lib.ft_naming import resolve_media_category
 from lib.ft_llm_gate import verify_candidate as _llm_verify
 from ft_filmly_normalizer import derive_initial_series_rename as _derive_init_rename
 
+from lib.ft_content_filter import evaluate_content as _cf_evaluate, expand_title_aliases as _expand_aliases
+
 try:
     import ft_yeargate as _yg
     import ft_varietygate as _vg
-except Exception:
+except Exception as _gate_imp_err:
     _yg = None
     _vg = None
+    print(f"[WARN] gate import failed: {type(_gate_imp_err).__name__}", file=sys.stderr)
 
 from lib.ft_env import pansou_url as _env_pansou_url  # noqa: E402
 
@@ -136,7 +139,13 @@ def pansou_139(kw, diagnostics=None):
 def search_139_candidates(title, dead_cache, diagnostics=None):
     raw = []
     from lib.ft_clients import query_variants as _qv
-    queries = _qv(title)
+    _pol_path = os.path.join(PROJ, "ft_policy.json")
+    _alias_titles = _expand_aliases(title, policy_path=_pol_path)
+    queries = []
+    for _at in _alias_titles:
+        for _q in _qv(_at):
+            if _q not in queries:
+                queries.append(_q)
 
     for idx, q_kw in enumerate(queries):
         if idx > 0 and len(raw) >= 4:
@@ -161,16 +170,21 @@ def search_139_candidates(title, dead_cache, diagnostics=None):
             if not dead_cache.is_dead(it["url"]):
                 raw.append(it)
 
+    _accepted_cores = [core_name(x) for x in _alias_titles if core_name(x)]
     t_core = core_name(title)
     seen, uniq = set(), []
     for l in raw:
         sid = extract_share_id(l["url"])
         if not sid or sid in seen:
             continue
-        # 校验分享说明至少包含目标片名核心（防短词搜出无关片）
         n_core = core_name(l["note"])
         if t_core and n_core and len(t_core) >= 2:
-            if not (t_core == n_core or t_core in l["note"].lower() or t_core[:3] in n_core):
+            _note_low = l["note"].lower()
+            _matched_any = any(
+                (ac == n_core or ac in _note_low or (len(ac) >= 3 and ac[:3] in n_core))
+                for ac in _accepted_cores if len(ac) >= 2
+            )
+            if not _matched_any:
                 continue
         seen.add(sid)
         uniq.append(l)
@@ -282,6 +296,24 @@ def _retry_blocked(entry, year, now):
             deadline = datetime.datetime.fromisoformat(retry_at) if retry_at else ts + (
                 datetime.timedelta(minutes=30) if status == "dependency_error" else _notfound_delay(year, now))
             return now < deadline
+        _terminal_cooldowns = {
+            "metadata_review": datetime.timedelta(hours=24),
+            "gate_rejected": datetime.timedelta(hours=72),
+            "variety_or_doc": datetime.timedelta(days=14),
+            "content_filtered": datetime.timedelta(days=14),
+            "pre2020": datetime.timedelta(days=30),
+        }
+        if status in _terminal_cooldowns:
+            return now - ts < _terminal_cooldowns[status]
+        _terminal_cooldowns = {
+            "metadata_review": datetime.timedelta(hours=24),
+            "gate_rejected": datetime.timedelta(hours=72),
+            "variety_or_doc": datetime.timedelta(days=14),
+            "content_filtered": datetime.timedelta(days=14),
+            "pre2020": datetime.timedelta(days=30),
+        }
+        if status in _terminal_cooldowns:
+            return now - ts < _terminal_cooldowns[status]
     except (ValueError, TypeError, OverflowError):
         pass
     return False
@@ -359,13 +391,15 @@ def fetch_douban_candidates(existing_by_cat, state, now, feed_limits=None):
             if not title:
                 continue
             sub = it.get("card_subtitle") or ""
+            _raw_rating = it.get("rating")
             try:
-                rating = float((it.get("rating") or {}).get("value") or 0)
+                rating = float((_raw_rating.get("value") if isinstance(_raw_rating, dict) else _raw_rating) or 0)
             except (ValueError, TypeError):
                 rating = 0.0
-            if feed_tag == "cn_tv" and "中国大陆" not in sub:
+            _cn_regions = ("中国大陆", "中国香港", "中国台湾", "中国澳门")
+            if feed_tag == "cn_tv" and not any(r in sub for r in _cn_regions):
                 continue
-            if feed_tag == "foreign_tv" and ("中国大陆" in sub or not any(r in sub for r in ("美国", "英国", "韩国", "日本", "欧美"))):
+            if feed_tag == "foreign_tv" and (any(r in sub for r in _cn_regions) or not any(r in sub for r in ("美国", "英国", "韩国", "日本", "欧美"))):
                 continue
             yr = None
             ym = re.search(r"\b(19\d{2}|20[0-3]\d)\b", sub)
@@ -385,6 +419,22 @@ def fetch_douban_candidates(existing_by_cat, state, now, feed_limits=None):
                         continue
                 except Exception:
                     pass
+            _cf_blk, _ = _cf_evaluate(
+                title=title,
+                note=title + " " + sub,
+                media_type=("movie" if target_folder == "电影" else "tv"),
+                policy_path=os.path.join(PROJ, "ft_policy.json"),
+            )
+            if _cf_blk:
+                continue
+            _cf_blk, _ = _cf_evaluate(
+                title=title,
+                note=title + " " + sub,
+                media_type=("movie" if target_folder == "电影" else "tv"),
+                policy_path=os.path.join(PROJ, "ft_policy.json"),
+            )
+            if _cf_blk:
+                continue
             if rating and rating < min_rate:
                 continue
             # Phase 2 止损：严禁未开分(rating==0)电影或外剧绕过评分门槛
@@ -746,6 +796,28 @@ def main():
         if _ap_is_var_doc(meta):
             log(f"[{cat}]「{title}」TMDB 实测为纪录片/综艺，跳过")
             state[c["st_key"]] = {"ts": now.isoformat(), "status": "variety_or_doc", "title": title}
+            continue
+        _ap_cf_blk, _ap_cf_rsn = _cf_evaluate(
+            title=title,
+            note=title,
+            meta=meta,
+            media_type=meta.get("media_type", "tv"),
+            policy_path=os.path.join(PROJ, "ft_policy.json"),
+        )
+        if _ap_cf_blk:
+            log(f"[{cat}]「{title}」内容过滤器拦截({_ap_cf_rsn})，跳过")
+            state[c["st_key"]] = {"ts": now.isoformat(), "status": "content_filtered", "reason": _ap_cf_rsn, "title": title}
+            continue
+        _ap_cf_blk, _ap_cf_rsn = _cf_evaluate(
+            title=title,
+            note=title,
+            meta=meta,
+            media_type=meta.get("media_type", "tv"),
+            policy_path=os.path.join(PROJ, "ft_policy.json"),
+        )
+        if _ap_cf_blk:
+            log(f"[{cat}]「{title}」内容过滤器拦截({_ap_cf_rsn})，跳过")
+            state[c["st_key"]] = {"ts": now.isoformat(), "status": "content_filtered", "reason": _ap_cf_rsn, "title": title}
             continue
         if yr < 2020:
             log(f"[{cat}]「{title}」TMDB 实测年份 {yr}<2020，跳过")

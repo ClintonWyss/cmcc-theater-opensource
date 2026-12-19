@@ -5,12 +5,22 @@
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI-009688.svg)](web/backend/)
 [![React + TypeScript](https://img.shields.io/badge/Console-React%20%2B%20TS-18181B.svg)](web/frontend/)
 
-一套面向个人私有媒体库的 **移动云盘 (139) + 片库整理引擎 + 多网盘挂载 + 找片搜索 + 原生网页控制中心 (`ft-web`)** 自动化家庭影院编排系统。核心采用 **播放器只读挂库 + 官方 CDN 302 直链播放（零家庭宽带上行中转）+ 影片库更新防误删保护 + 系统 53 项体检 + 无私钥加密备份** 架构；所有监控看板仅读本地状态快照与轻量探针，绝不额外消耗云盘调用额度，写操作统一遵守 [`docs/SYSTEM_CONTRACT.md`](docs/SYSTEM_CONTRACT.md) 单任务防冲突与 6 码统一退出规范。
+一套面向个人私有媒体库的 **移动云盘 (139) + 片库整理引擎 + 多网盘挂载 + 找片搜索 + 原生网页控制中心 (`ft-web`) + 可选独立调度容器 (`ft-worker`)** 自动化家庭影院编排系统。核心采用 **官方 CDN 302 直链播放（零家庭宽带上行中转）+ 统一内容准入过滤（拦截纪录片/综艺/微短剧/AI漫剧/合集）+ 影片库更新防误删保护 + 系统 53 项体检** 架构；所有监控看板只读本地状态快照与轻量探针，绝不额外消耗云盘额度。
+
+## 极速上手入口（3 种模式按需选择）
+
+| 路径 | 适用人群 | 核心命令 | 耗时 |
+| --- | --- | --- | --- |
+| **路径 A：零云盘本地演示** | 先体验 4 大网页看板与 53 项体检矩阵 | `docker build -f docker/web/Dockerfile -t ft-web-demo . && docker run -d --rm -p 127.0.0.1:18080:8080 -e FT_WEB_DEMO_MODE=true --name ft-web-demo ft-web-demo` | 2 分钟 |
+| **路径 B：Core 容器栈 + 可选 `ft-worker`** | 单机 Linux / NAS 纯容器化运行核心片库与定时巡检 | `cp .env.example .env && cp configs/policy/ft_policy.example.json ft_policy.json && docker compose -f docker/docker-compose.yml --env-file .env --profile worker up -d --build` | 10 分钟 |
+| **路径 C：完整宿主机 Cron + 可选扩展** | 需要多盘夜间中转、TG 频道监听、无私钥异机加密备份 | 启用默认 Compose 栈并按 [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) 与 [`docs/ADDONS.md`](docs/ADDONS.md) 安装宿主机 Cron | 20 分钟 |
+
+> **关键文档导航**：核心与可选扩展边界见 [`docs/ADDONS.md`](docs/ADDONS.md)（清单见 `configs/core.manifest.yaml` 与 `addons/manifest.yaml`）；名词大白话速查见 [`docs/GLOSSARY.md`](docs/GLOSSARY.md)；安全策略见 [`SECURITY.md`](SECURITY.md)；版本变更见 [`CHANGELOG.md`](CHANGELOG.md)。
 
 > **架构前提与部署边界（请先阅读）**
-> 1. **单机 Linux / NAS 部署**：默认设计面向单台 Linux 主机或 NAS（Docker Engine + Docker Compose v2 + 宿主机 Python 3.10+ Cron）。
+> 1. **单机 Linux / NAS 部署**：默认设计面向单台 Linux 主机或 NAS（Docker Engine + Docker Compose v2；可选宿主机 Python 3.10+ Cron 或独立 `ft-worker` 容器）。
 > 2. **第三方独立上游容器镜像**：`cloud-auto-save-x`（`ozoo0/cloud-auto-save-x:v1.0.9`，AGPL-3.0）、`openlist` / `ft-webdav`（`openlistteam/openlist:v4.2.10`，AGPL-3.0）、`pansou`（MIT）与可选 `lucky`（`gdy666/lucky:v3.8.1`，MIT）均作为独立上游容器镜像在运行时编排调用；本仓库以 MIT 协议开源，仅包含编排脚本、防误删护栏、网关安全模板、加密备份与原生网页控制中心，不含上游 AGPL 组件源码，详见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
-> 3. **容器与宿主机职责分离**：Docker Compose 负责运行核心服务容器；定时巡检、STRM 双缓冲发布、大文件多盘补源与加密备份由**宿主机 Cron**（见 `configs/cron/crontab.example`）驱动。`ft-web` 容器默认不挂载宿主机 `data/`、`strm_raw/`、`.admin_pw` 或 Docker Socket，宿主机级片库写入与独立侧车启停需在宿主机 CLI 执行。
+> 3. **Web 控制台与后台调度彻底解耦**：`ft-web` 专注 HTTP 看板与配置管理，默认不挂载宿主机 `data/`、`strm_raw/`、`.admin_pw` 或 Docker Socket；后台定时巡检可通过 `FT_SCHEDULER_OWNER=worker` 交给独立的 `ft-worker` 容器（`--profile worker`），或保持 `FT_SCHEDULER_OWNER=host` 由宿主机 Cron 驱动，经 `_fill/scheduler.lock` 严防双调度互踩。
 
 ---
 
@@ -111,7 +121,7 @@ docker compose -f docker/docker-compose.playback-pilot.yml --env-file .env up -d
 ### 方式 A：直接用 Docker 单独体验
 ```bash
 docker build -f docker/web/Dockerfile -t ft-web-demo .
-docker run -d --rm -p 18080:8080 -e FT_WEB_DEMO_MODE=true --name ft-web-demo ft-web-demo
+docker run -d --rm -p 127.0.0.1:18080:8080 -e FT_WEB_DEMO_MODE=true --name ft-web-demo ft-web-demo
 # 打开浏览器访问 http://127.0.0.1:18080
 # 体验完毕后停止并清理：
 docker stop ft-web-demo && docker rmi ft-web-demo

@@ -29,6 +29,7 @@ from lib.ft_clients import CasxClient  # noqa: E402
 from lib.ft_env import pansou_url as _env_pansou_url  # noqa: E402
 from lib.ft_tmdb import TMDBHelper  # noqa: E402
 from lib.ft_naming import edition_key  # noqa: E402
+from lib.ft_content_filter import evaluate_content, expand_title_aliases  # noqa: E402
 
 POLICY_PATH = PROJ / "ft_policy.json"
 QUEUE_PATH = PROJ / "_fill/chart_gap_queue.json"
@@ -135,25 +136,59 @@ def build_owned_inventory(strm_dir: Path = STRM_DIR, db_path: Path = DB_PATH) ->
     return owned_tmdb, owned_ek
 
 
-def probe_pansou_3drives(title: str, blocked_kw: list[str] | None = None, timeout: int = 18) -> dict:
-    """Read-only PanSou search strictly restricted to 3 drives (mobile/139, guangya, 115) + magnet/ed2k."""
-    u = PANSOU_API + "?kw=" + urllib.parse.quote(title) + "&res=all"
-    try:
-        with _NO_PROXY.open(urllib.request.Request(u), timeout=timeout) as r:
-            raw = r.read().decode("utf-8", "replace")
-        merged = ((json.loads(raw).get("data") or {}).get("merged_by_type") or {})
-    except Exception as exc:
-        return {"ok": False, "error": type(exc).__name__, "counts": {}, "recommended_tier": "unknown"}
-
+def probe_pansou_3drives(
+    title: str,
+    blocked_kw: list[str] | None = None,
+    timeout: int = 18,
+    *,
+    aliases: list[str] | None = None,
+    year: int | None = None,
+) -> dict:
+    """Read-only PanSou search across primary title + configured aliases (strictly 3 drives + magnet/ed2k)."""
+    queries = [title] + [a for a in (aliases or []) if a and a != title]
     allowed_keys = ("mobile", "guangya", "115", "magnet", "ed2k")
+    agg: dict[str, list[dict]] = {k: [] for k in allowed_keys}
+    seen_urls: dict[str, set[str]] = {k: set() for k in allowed_keys}
+    any_ok = False
+    last_err = ""
+
+    for q_idx, kw in enumerate(queries):
+        u = PANSOU_API + "?kw=" + urllib.parse.quote(kw) + "&res=all"
+        try:
+            with _NO_PROXY.open(urllib.request.Request(u), timeout=timeout) as r:
+                raw = r.read().decode("utf-8", "replace")
+            merged = ((json.loads(raw).get("data") or {}).get("merged_by_type") or {})
+            any_ok = True
+        except Exception as exc:
+            last_err = type(exc).__name__
+            continue
+        short_alias = (q_idx > 0 and len(kw.strip()) <= 2)
+        for k in allowed_keys:
+            for it in (merged.get(k) or []):
+                note = str(it.get("note") or "")
+                url = str(it.get("url") or "").strip()
+                if not url or url in seen_urls[k] or is_blocked_release_text(note, blocked_kw):
+                    continue
+                if re.search(r"有声剧|有声书|广播剧|电子书|小说", note):
+                    continue
+                if q_idx > 0:
+                    if kw.lower() not in note.lower():
+                        continue
+                    if short_alias:
+                        if year is not None and str(year) not in note:
+                            continue
+                        if not re.search(rf"(?:^|[\s《【\[])({re.escape(kw)})(?=$|[\s\(（\]】》])", note):
+                            continue
+                seen_urls[k].add(url)
+                agg[k].append(it)
+
+    if not any_ok:
+        return {"ok": False, "error": last_err or "probe_failed", "counts": {}, "recommended_tier": "unknown"}
+
     counts = {}
     clean_samples = {}
     for k in allowed_keys:
-        its = merged.get(k) or []
-        good = [
-            it for it in its
-            if not is_blocked_release_text(str(it.get("note") or ""), blocked_kw)
-        ]
+        good = agg[k]
         counts[k] = len(good)
         if good:
             clean_samples[k] = [
@@ -185,13 +220,20 @@ def evaluate_candidate(
     subtitle: str,
     quality_gate: dict,
     years_filter: set[int] | None,
+    *,
+    policy: dict | None = None,
+    current_year: int | None = None,
 ) -> tuple[bool, str]:
-    """Deterministic quality filter (no rating==0 bypass for movies)."""
+    """Deterministic quality filter (movies still block rating==0; newly-aired hot CN TV allowed if configured)."""
     if years_filter and year is not None and year not in years_filter:
         return False, f"year_out_of_range:{year}"
+    cf_blk, cf_rsn = evaluate_content(title=title, note=subtitle, media_type=media_type, policy=policy)
+    if cf_blk:
+        return False, f"content_filter:{cf_rsn}"
     if is_blocked_release_text(title + " " + subtitle, quality_gate.get("blocked_release_keywords")):
         return False, "blocked_release_keyword"
-    is_cn = any(k in subtitle for k in ("中国大陆", "中国香港", "中国台湾", "华语", "中国"))
+    is_cn = any(k in subtitle for k in ("中国大陆", "中国香港", "中国台湾", "中国澳门", "华语", "中国"))
+    cur_yr = int(current_year or datetime.date.today().year)
     if media_type == "movie":
         if rating <= 0 and not quality_gate.get("allow_unrated_movie", False):
             return False, "unrated_movie_blocked"
@@ -200,6 +242,8 @@ def evaluate_candidate(
             return False, f"low_rating:{rating}<{min_r}"
     else:
         if rating <= 0:
+            if quality_gate.get("allow_unrated_hot_cn_tv", False) and is_cn and (year is None or year >= cur_yr):
+                return True, "unrated_hot_cn_tv_admitted"
             return False, "unrated_tv_blocked"
         min_r = float(quality_gate.get("tv_cn_min_rating", 6.8) if is_cn else quality_gate.get("tv_foreign_min_rating", 7.5))
         if rating < min_r:
@@ -211,6 +255,19 @@ _MICRO_DRAMA_RE = re.compile(r"微短剧|竖屏短剧|短剧|漫剧", re.I)
 _TENTPOLE_RE = re.compile(r"春节档|暑期档|国庆档|贺岁档|票房冠军|院线头部", re.I)
 
 
+def _is_fresh_air_date(first_air_date: str, year: int | None, max_age_days: int, today: datetime.date | None = None) -> bool:
+    ref = today or datetime.date.today()
+    s = str(first_air_date or "").strip()[:10]
+    if re.match(r"^\d{4}-\d{2}-\d{2}$", s):
+        try:
+            d = datetime.date.fromisoformat(s)
+            delta = (ref - d).days
+            return -7 <= delta <= max(1, int(max_age_days))
+        except ValueError:
+            pass
+    return year is not None and int(year) >= ref.year
+
+
 def classify_auto_approve(
     mtype: str,
     rating: float,
@@ -219,13 +276,21 @@ def classify_auto_approve(
     auto_cfg: dict,
     *,
     is_tentpole: bool = False,
+    year: int | None = None,
+    first_air_date: str = "",
+    max_unrated_age_days: int = 45,
+    today: datetime.date | None = None,
 ) -> tuple[str, str]:
     """Return (decision, reason): 'auto_approved' | 'pending_approval' | 'filtered'."""
     sub = str(subtitle or "")
-    is_cn = any(k in sub for k in ("中国", "华语", "台湾", "香港", "国产"))
+    is_cn = any(k in sub for k in ("中国", "华语", "台湾", "香港", "澳门", "国产"))
     if auto_cfg.get("exclude_micro_drama", True) and _MICRO_DRAMA_RE.search(sub):
         return "filtered", "micro_drama_blocked"
     if rating <= 0:
+        if mtype == "tv" and is_cn and auto_cfg.get("allow_unrated_hot_cn_tv", False):
+            if _is_fresh_air_date(first_air_date, year, max_unrated_age_days, today=today):
+                return "auto_approved", "unrated_hot_cn_tv_fresh"
+            return "pending_approval", "unrated_cn_tv_older_review"
         return "filtered", "unrated_blocked"
 
     if mtype == "movie":
@@ -344,19 +409,23 @@ def scan_charts(
                     seen_keys.add(f"{mtype}:{ek}")
                     continue
 
-                ok_q, _reason = evaluate_candidate(title, mtype, yr, rating, sub, qgate, years)
+                ok_q, _reason = evaluate_candidate(title, mtype, yr, rating, sub, qgate, years, policy=policy)
                 if not ok_q:
                     stats["filtered_out"] += 1
                     continue
 
-                # Resolve TMDB ID for authoritative dedup & year verification
                 meta = None
                 try:
                     meta = tmdb.lookup(title, prefer_type=mtype)
                 except Exception:
                     meta = None
+                cf_blk_meta, _cf_rsn_meta = evaluate_content(title=title, note=sub, meta=meta, media_type=mtype, policy=policy)
+                if cf_blk_meta:
+                    stats["filtered_out"] += 1
+                    continue
                 tid = int(meta["tmdb_id"]) if (isinstance(meta, dict) and str(meta.get("tmdb_id") or "").isdigit()) else None
                 m_yr = int(meta["year"]) if (isinstance(meta, dict) and str(meta.get("year") or "").isdigit()) else yr
+                first_air_date = str((meta or {}).get("first_air_date") or "") if isinstance(meta, dict) else ""
                 if years and m_yr is not None and m_yr not in years:
                     stats["filtered_out"] += 1
                     continue
@@ -370,10 +439,15 @@ def scan_charts(
                     seen_keys.add(f"{mtype}:tmdb:{tid}")
 
                 try:
-                    votes = int((it.get("rating") or {}).get("count") or 0)
+                    _raw_r = it.get("rating")
+                    votes = int((_raw_r.get("count") if isinstance(_raw_r, dict) else 0) or 0)
                 except (TypeError, ValueError):
                     votes = 0
-                decision, dec_reason = classify_auto_approve(mtype, rating, votes, sub, auto_cfg)
+                decision, dec_reason = classify_auto_approve(
+                    mtype, rating, votes, sub, auto_cfg,
+                    year=m_yr, first_air_date=first_air_date,
+                    max_unrated_age_days=int(qgate.get("unrated_hot_cn_tv_max_age_days", 45)),
+                )
                 if decision == "auto_approved" and tid is None:
                     decision, dec_reason = "pending_approval", "missing_tmdb_id_manual_review"
                 if decision == "filtered":
@@ -382,14 +456,21 @@ def scan_charts(
 
                 tmdb_status = str((meta or {}).get("status") or "") if isinstance(meta, dict) else ""
                 is_ongoing_tv = (mtype == "tv") and (tmdb_status not in ("Ended", "Canceled"))
+                aliases = expand_title_aliases(title, policy=policy)[1:]
 
-                ps = probe_pansou_3drives(title, qgate.get("blocked_release_keywords")) if probe_pansou else {"ok": False, "counts": {}, "recommended_tier": "not_probed"}
+                ps = (
+                    probe_pansou_3drives(title, qgate.get("blocked_release_keywords"), aliases=aliases, year=m_yr)
+                    if probe_pansou
+                    else {"ok": False, "counts": {}, "recommended_tier": "not_probed"}
+                )
                 gap_id = f"gap_{mtype}_{tid or ek[:16]}"
                 gaps.append({
                     "gap_id": gap_id,
                     "title": title,
+                    "aliases": aliases,
                     "media_type": mtype,
                     "year": m_yr,
+                    "first_air_date": first_air_date,
                     "tmdb_id": tid,
                     "tmdb_status": tmdb_status,
                     "is_ongoing_tv": is_ongoing_tv,
@@ -428,13 +509,26 @@ def scan_charts(
         r_led = load_ledger()
         t1_limit = int(auto_cfg.get("tier1_max_creates_per_scan", 8))
         t1_sleep = float(auto_cfg.get("tier1_throttle_sec", 5))
+        unrated_quota = int(auto_cfg.get("unrated_hot_cn_tv_daily_quota", 4))
+        ongoing_t23_quota = int(auto_cfg.get("tv_tier23_ongoing_daily_quota", 3))
         t1_done = 0
+        unrated_done = 0
+        ongoing_t23_done = 0
 
         for g in gaps:
             if g.get("approval_decision") != "auto_approved":
                 auto_actions["borderline_review"].append(g["gap_id"])
                 continue
-            ps_full = search_pansou_3drives(g["title"], qgate.get("blocked_release_keywords"))
+            is_unrated_auto = (g.get("approval_reason") == "unrated_hot_cn_tv_fresh")
+            if is_unrated_auto and unrated_done >= unrated_quota:
+                g["status"] = "deferred_unrated_quota"
+                continue
+            ps_full = search_pansou_3drives(
+                g["title"],
+                qgate.get("blocked_release_keywords"),
+                aliases=g.get("aliases"),
+                year=g.get("year"),
+            )
             handled_t1 = False
             if ps_full.get("mobile") and t1_done < t1_limit:
                 t1 = create_casx_tier1_task(
@@ -453,8 +547,15 @@ def scan_charts(
             if handled_t1:
                 continue
 
-            # Tier 2/3 fallback: movies always; TV only when completed (tv_tier23_completed_only)
-            if g["media_type"] == "tv" and auto_cfg.get("tv_tier23_completed_only", True) and g.get("is_ongoing_tv"):
+            _is_cn_gap = any(k in str(g.get("subtitle") or "") for k in ("中国", "华语", "台湾", "香港", "澳门", "国产"))
+            _has_cloud_t23 = bool(ps_full.get("guangya") or ps_full.get("115"))
+            _allow_ongoing_now = (
+                bool(auto_cfg.get("tv_tier23_allow_ongoing_hot_cn", False))
+                and _is_cn_gap
+                and _has_cloud_t23
+                and ongoing_t23_done < ongoing_t23_quota
+            )
+            if g["media_type"] == "tv" and auto_cfg.get("tv_tier23_completed_only", True) and g.get("is_ongoing_tv") and not _allow_ongoing_now:
                 g["status"] = "pending_tier1_watch"
                 auto_actions["tv_ongoing_watch"].append(g["title"])
                 continue
@@ -463,14 +564,24 @@ def scan_charts(
                     r_led, r_pol,
                     title=g["title"], year=g.get("year"), tmdb_id=g.get("tmdb_id"), media_type=g["media_type"],
                     source_mode="auto", priority="normal", reason=f"auto_approve:{g.get('approval_reason')}",
+                    aliases=g.get("aliases"),
                 )
                 if enq.get("ok"):
                     g["status"] = "enqueued_night_relay"
                     g["relay_job_id"] = enq.get("job_id")
                     auto_actions["tier23_enqueued"].append({"title": g["title"], "job_id": enq.get("job_id"), "dedup": enq.get("dedup")})
+                    if not enq.get("dedup"):
+                        if is_unrated_auto:
+                            unrated_done += 1
+                        if g.get("is_ongoing_tv"):
+                            ongoing_t23_done += 1
             else:
                 g["status"] = "dry_run_night_relay"
                 auto_actions["tier23_enqueued"].append({"title": g["title"], "mode": "dry_run"})
+                if is_unrated_auto:
+                    unrated_done += 1
+                if g.get("is_ongoing_tv"):
+                    ongoing_t23_done += 1
 
     result = {
         "schema": "ft.chart_gap_queue.v2",
