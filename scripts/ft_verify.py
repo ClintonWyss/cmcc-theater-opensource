@@ -91,8 +91,9 @@ def stage_frontend_build() -> tuple[bool, str]:
     p = subprocess.run([npm, "run", "build"], cwd=fe_dir, capture_output=True, text=True, timeout=120)
     if p.returncode != 0:
         return False, ((p.stdout + "\n" + p.stderr).strip().splitlines()[-4:])
-    dist_ok = (fe_dir / "dist" / "index.html").is_file()
-    return dist_ok, "tsc + vite build OK (web/frontend/dist/index.html present)" if dist_ok else "dist/index.html missing"
+    dist_index = REPO_ROOT / "web" / "dist" / "index.html"
+    dist_ok = dist_index.is_file()
+    return dist_ok, "tsc + vite build OK (web/dist/index.html present)" if dist_ok else "web/dist/index.html missing"
 
 
 def stage_demo_api_smoke(py: str) -> tuple[bool, str]:

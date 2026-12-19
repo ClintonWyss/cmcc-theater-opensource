@@ -80,8 +80,8 @@ class TestCoreInvariants(unittest.TestCase):
                 LOG_FILE=str(td / "publish.log"),
                 GATE_ALERT_FILE=str(td / "gate_alert.json"),
                 PLIST_FILE=str(td / "placeholders.json"),
-            ), patch.object(pub, "send_feishu_notify", return_value=True):
-                rc = pub.main(["--no-hooks"])
+            ), patch.object(pub, "send_feishu_notify", return_value=True), patch.object(sys, "argv", ["ft_strm_publish.py", "--no-hooks"]):
+                rc = pub.main()
             self.assertNotEqual(rc, 0, "Mass delete (40 > limit 30) must abort fail-closed")
             self.assertEqual(len(list(out.glob("*.strm"))), 40, "Aborted publish must leave all 40 existing STRMs intact")
 
@@ -93,7 +93,8 @@ class TestCoreInvariants(unittest.TestCase):
             # 1. Invalid escape SyntaxWarning
             (td / "scripts" / "bad_escape.py").write_text('x = "\\."\n', encoding="utf-8")
             # 2. Hardcoded private path
-            (td / "scripts" / "bad_path.py").write_text('P = "/vol" + "1"\nQ = "/vol1/1000/docker/x"\n', encoding="utf-8")
+            priv_p = "/vol" + "1/1000/docker/x"
+            (td / "scripts" / "bad_path.py").write_text(f'Q = "{priv_p}"\n', encoding="utf-8")
             # 3. Plaintext secret pattern (synthesized)
             fake_secret = "gh" + "p_" + "Z9y8X7w6V5u4T3s2R1q0P9o8"
             (td / "scripts" / "bad_secret.py").write_text(f'TOK = "{fake_secret}"\n', encoding="utf-8")
