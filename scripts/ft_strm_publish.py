@@ -285,6 +285,10 @@ def _scan_raw(raw_root):
         rel_dir = os.path.relpath(dp, raw_root).replace(os.sep, "/")
         if rel_dir == ".":
             rel_dir = ""
+        from lib.ft_naming import has_explicit_episode_tag as _has_ep_tag, has_invalid_episode_year_tag as _bad_yr_ep
+        _is_tv_dir = rel_dir.startswith("电视剧/")
+        _is_series_dir = _is_tv_dir or rel_dir.startswith("动漫/")
+        _dir_strms = [f for f in fs if not f.startswith(".") and os.path.splitext(f)[1].lower() == ".strm"]
         for fn in fs:
             if fn.startswith("."):
                 continue
@@ -292,6 +296,12 @@ def _scan_raw(raw_root):
             rel = (rel_dir + "/" + fn) if rel_dir else fn
             ext = os.path.splitext(fn)[1].lower()
             if ext == ".strm":
+                if _is_series_dir and _bad_yr_ep(fn):
+                    log(f"[tv-guard] blocked invalid year-as-episode STRM: {rel}")
+                    continue
+                if _is_tv_dir and len(_dir_strms) == 1 and not _has_ep_tag(fn):
+                    log(f"[tv-guard] blocked single-file TV STRM missing explicit episode tag: {rel}")
+                    continue
                 raw_strms[rel] = fp
                 ev = ep_of(fn)
                 if ev is not None:

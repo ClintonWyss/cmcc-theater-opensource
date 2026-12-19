@@ -29,7 +29,7 @@ from lib.ft_clients import CasxClient  # noqa: E402
 from lib.ft_env import pansou_url as _env_pansou_url  # noqa: E402
 from lib.ft_tmdb import TMDBHelper  # noqa: E402
 from lib.ft_naming import edition_key  # noqa: E402
-from lib.ft_content_filter import evaluate_content, expand_title_aliases  # noqa: E402
+from lib.ft_content_filter import evaluate_content, expand_title_aliases, title_matches_candidate_note  # noqa: E402
 
 POLICY_PATH = PROJ / "ft_policy.json"
 QUEUE_PATH = PROJ / "_fill/chart_gap_queue.json"
@@ -143,6 +143,7 @@ def probe_pansou_3drives(
     *,
     aliases: list[str] | None = None,
     year: int | None = None,
+    media_type: str = "tv",
 ) -> dict:
     """Read-only PanSou search across primary title + configured aliases (strictly 3 drives + magnet/ed2k)."""
     queries = [title] + [a for a in (aliases or []) if a and a != title]
@@ -169,16 +170,11 @@ def probe_pansou_3drives(
                 url = str(it.get("url") or "").strip()
                 if not url or url in seen_urls[k] or is_blocked_release_text(note, blocked_kw):
                     continue
-                if re.search(r"有声剧|有声书|广播剧|电子书|小说", note):
+                _ok_m, _ = title_matches_candidate_note(
+                    title, note, aliases=aliases, media_type=media_type, year=year
+                )
+                if not _ok_m:
                     continue
-                if q_idx > 0:
-                    if kw.lower() not in note.lower():
-                        continue
-                    if short_alias:
-                        if year is not None and str(year) not in note:
-                            continue
-                        if not re.search(rf"(?:^|[\s《【\[])({re.escape(kw)})(?=$|[\s\(（\]】》])", note):
-                            continue
                 seen_urls[k].add(url)
                 agg[k].append(it)
 
@@ -459,7 +455,7 @@ def scan_charts(
                 aliases = expand_title_aliases(title, policy=policy)[1:]
 
                 ps = (
-                    probe_pansou_3drives(title, qgate.get("blocked_release_keywords"), aliases=aliases, year=m_yr)
+                    probe_pansou_3drives(title, qgate.get("blocked_release_keywords"), aliases=aliases, year=m_yr, media_type=mtype)
                     if probe_pansou
                     else {"ok": False, "counts": {}, "recommended_tier": "not_probed"}
                 )
@@ -528,6 +524,7 @@ def scan_charts(
                 qgate.get("blocked_release_keywords"),
                 aliases=g.get("aliases"),
                 year=g.get("year"),
+                media_type=g.get("media_type", "tv"),
             )
             handled_t1 = False
             if ps_full.get("mobile") and t1_done < t1_limit:

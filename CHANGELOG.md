@@ -2,6 +2,13 @@
 
 All notable changes to CMCC Cloud Theater are documented in this file.
 
+## [1.2.1] - 2026-12-19
+
+### Fixed
+- **Anti-Derivative Short-Alias Guard (`scripts/lib/ft_content_filter.py`, `scripts/casx_autopilot.py`, `scripts/ft_chart_sync.py`, `scripts/ft_relay_pipeline.py`)**: Added unified `title_matches_candidate_note()` verification across 139 discovery, chart sync, and 3-drive PanSou search so short aliases (e.g. 2-character titles) cannot match derivative colon/subtitle web-movies, unrelated fuzzy hits, or movie releases during TV searches.
+- **TV Single-File Missing-Episode-Tag Hard Gate (`scripts/casx_autopilot.py`, `scripts/ft_filmly_normalizer.py`, `scripts/ft_relay_pipeline.py`, `scripts/ft_strm_publish.py`)**: Rejects single-file TV videos that carry no explicit episode marker (`SxxExx`, `Exx`, `EPxx`, `第N集`, `全N集`) across autopilot preview, initial rename derivation, relay package sanitization, and STRM raw scanning.
+- **Anti-Year-As-Episode Parser & Range Guard (`scripts/lib/ft_naming.py`, `scripts/lib/ft_episode_naming.py`, `scripts/ft_filmly_normalizer.py`)**: Masks years (`19xx`/`20xx`), resolutions (`2160p`/`1080p`), framerates (`50fps`/`60fps`), bit-depth (`8bit`/`10bit`), and codecs (`H.264`/`H.265`) before numeric episode extraction; enforces `0 < episode < 1900` plus TMDB `number_of_episodes` ceiling checks and injects `(?!(?:19|20)\d{2}(?!\d))` into generated rename regexes so filenames such as `2026.2160p.WEB-DL.50fps.H.265.HDR.mp4` can never produce `S01E2026`.
+
 ## [1.2.0] - 2026-12-19
 
 ### Added

@@ -366,9 +366,17 @@ def sanitize_and_normalize_package(
             kept_videos.append((fp, sz))
 
     def _extract_tv_se(fname: str) -> str | None:
-        from lib.ft_naming import ep_of as _epof, season_of as _season_of
+        from lib.ft_naming import (
+            ep_of as _epof,
+            has_invalid_episode_year_tag as _bad_yr_ep,
+            is_valid_episode_number as _valid_ep,
+            season_of as _season_of,
+        )
+        fname = fname.lstrip(".")
+        if _bad_yr_ep(fname):
+            return None
         e = _epof(fname)
-        if not e or e <= 0:
+        if not _valid_ep(e, is_anime=anime_mode):
             return None
         sn = _season_of(fname) or 1
         try:
@@ -382,9 +390,23 @@ def sanitize_and_normalize_package(
 
     # For TV: deduplicate duplicate encodings of the same SxxEyy (keep highest bitrate / largest)
     if media_type == "tv":
+        from lib.ft_naming import has_explicit_episode_tag as _has_ep_tag, has_invalid_episode_year_tag as _bad_yr_ep
+        if len(kept_videos) == 1 and not _has_ep_tag(kept_videos[0][0].name):
+            fp0, sz0 = kept_videos[0]
+            filtered_out.append({"name": fp0.name, "size": sz0, "reason": "tv_single_file_missing_episode_tag"})
+            return {
+                "ok": False,
+                "reason": f"tv_single_file_missing_episode_tag:{fp0.name}",
+                "norm_folder_name": norm_folder_name,
+                "kept_files": [],
+                "filtered_out": filtered_out,
+            }
         by_ep: dict[str, tuple[Path, int]] = {}
         untagged: list[tuple[Path, int]] = []
         for fp, sz in kept_videos:
+            if _bad_yr_ep(fp.name):
+                filtered_out.append({"name": fp.name, "size": sz, "reason": "invalid_episode_year_tag"})
+                continue
             tag = _extract_tv_se(fp.name)
             if tag:
                 prev = by_ep.get(tag)
@@ -398,6 +420,16 @@ def sanitize_and_normalize_package(
             else:
                 untagged.append((fp, sz))
         ordered_tv: list[tuple[str, Path, int]] = [(k, v[0], v[1]) for k, v in sorted(by_ep.items())]
+        if not ordered_tv and len(untagged) <= 1:
+            for fp, sz in untagged:
+                filtered_out.append({"name": fp.name, "size": sz, "reason": "tv_single_file_missing_episode_tag"})
+            return {
+                "ok": False,
+                "reason": "tv_single_file_missing_episode_tag",
+                "norm_folder_name": norm_folder_name,
+                "kept_files": [],
+                "filtered_out": filtered_out,
+            }
         next_n = len(ordered_tv) + 1
         for fp, sz in untagged:
             tag = f"S01E{next_n:02d}"
@@ -501,6 +533,7 @@ def search_pansou_3drives(
     *,
     aliases: list[str] | None = None,
     year: int | None = None,
+    media_type: str = "tv",
 ) -> dict:
     """Strictly 3 drives (mobile/139, guangya, 115) + magnet/ed2k; supports alias expansion with year guard."""
     queries = [title] + [a for a in (aliases or []) if a and a != title]
@@ -526,16 +559,10 @@ def search_pansou_3drives(
                 url = str(it.get("url") or "").strip()
                 if not url or url in seen_urls[k] or is_blocked_release_text(note, blocked_kw):
                     continue
-                if re.search(r"有声剧|有声书|广播剧|电子书|小说", note):
+                from lib.ft_content_filter import title_matches_candidate_note as _rp_match_note
+                _ok_m, _ = _rp_match_note(title, note, aliases=aliases, media_type=media_type, year=year)
+                if not _ok_m:
                     continue
-                if q_idx > 0:
-                    if kw.lower() not in note.lower():
-                        continue
-                    if short_alias:
-                        if year is not None and str(year) not in note:
-                            continue
-                        if not re.search(rf"(?:^|[\s《【\[])({re.escape(kw)})(?=$|[\s\(（\]】》])", note):
-                            continue
                 seen_urls[k].add(url)
                 out[k].append({
                     "url": url,
@@ -1245,6 +1272,7 @@ def enqueue_relay_job(
             (policy.get("quality_gate") or {}).get("blocked_release_keywords"),
             aliases=_eff_aliases,
             year=year,
+            media_type=media_type,
         )
         for g in ps.get("guangya", [])[:4]:
             if _src_sig(g.get("url", "")) not in _bad_sigs:

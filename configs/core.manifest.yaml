@@ -1,5 +1,5 @@
 schema: cmcc-theater.core.manifest.v1
-version: "1.2.0"
+version: "1.2.1"
 description: >-
   Minimal core boundary required for single-drive (CMCC 139) 302 direct-play theater,
   atomic STRM publishing with anti-mass-delete gate, unified content filtering,

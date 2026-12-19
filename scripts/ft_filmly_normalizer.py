@@ -231,15 +231,25 @@ def derive_initial_series_rename(clean_title, season_num=1, sample_files=None):
         return None, None
     if any(re.search(r"[Ss]\d{1,2}[._\s-]*[Ee]\d{1,4}", f) for f in vid_samples):
         return None, None
-    # 检查是否全部为行首纯数字集号（如 `01 4K.mkv`, `1.mp4`）
-    bare_matches = [
-        f for f in vid_samples
-        if re.match(r"^0*(\d{1,4})([ ._-]+(?:4K|2160[pP]|1080[pP]|HQ|高码|HDR|DV).*)?\.(mkv|mp4|iso|ts)$", f, re.I)
-    ]
-    if len(bare_matches) >= max(1, int(len(vid_samples) * 0.8)):
+    from lib.ft_naming import has_explicit_episode_tag as _has_ep_tag, is_valid_episode_number as _valid_ep
+    # 严禁将单文件无集号电影（如 `2026.2160p.WEB-DL.50fps.H.265.HDR.mp4`）误判为裸集号剧集
+    if len(vid_samples) == 1 and not _has_ep_tag(vid_samples[0]):
+        return None, None
+    # 检查是否全部为行首合法纯数字集号（如 `01 4K.mkv`, `1.mp4`；硬排除 19xx/20xx 年份及分辨率数字）
+    _bare_rx = re.compile(r"^0*(\d{1,4})([ ._-]+(?:4K|2160[pP]|1080[pP]|HQ|高码|HDR|DV).*)?\.(mkv|mp4|iso|ts)$", re.I)
+    _bad_bare = {240, 360, 480, 720, 1080, 2160, 264, 265}
+    bare_matches = []
+    for f in vid_samples:
+        m_b = _bare_rx.match(f)
+        if not m_b:
+            continue
+        v_b = int(m_b.group(1))
+        if _valid_ep(v_b) and v_b < 1500 and v_b not in _bad_bare:
+            bare_matches.append(f)
+    if bare_matches and len(bare_matches) >= max(1, int(len(vid_samples) * 0.8)):
         safe_title = re.sub(r'[\\/:*?"<>|]', " ", str(clean_title or "")).strip()
         sn = max(1, int(season_num or 1))
-        pat = r"^0*(\d{1,4})([ ._-]+(?:4K|2160[pP]|1080[pP]|HQ|高码|HDR|DV).*)?[.](mkv|mp4|iso|ts)$"
+        pat = r"^(?!(?:19|20)\d{2}(?!\d))0*(\d{1,3})([ ._-]+(?:4K|2160[pP]|1080[pP]|HQ|高码|HDR|DV).*)?[.](mkv|mp4|iso|ts)$"
         rep = f"{safe_title} - S{sn:02d}E\\1\\2.\\3"
         return pat, rep
     return None, None

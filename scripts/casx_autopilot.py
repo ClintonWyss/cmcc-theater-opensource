@@ -48,11 +48,11 @@ from lib.ft_common import (
     res_tier_of,
     season_of,
 )
-from lib.ft_naming import resolve_media_category
+from lib.ft_naming import VIDEO_EXTS as _VIDEO_EXTS, ep_of as _ep_of, has_explicit_episode_tag as _has_ep_tag, has_invalid_episode_year_tag as _has_bad_yr_ep, is_valid_episode_number as _valid_ep, resolve_media_category
 from lib.ft_llm_gate import verify_candidate as _llm_verify
 from ft_filmly_normalizer import derive_initial_series_rename as _derive_init_rename
 
-from lib.ft_content_filter import evaluate_content as _cf_evaluate, expand_title_aliases as _expand_aliases
+from lib.ft_content_filter import evaluate_content as _cf_evaluate, expand_title_aliases as _expand_aliases, title_matches_candidate_note as _title_matches_note
 
 try:
     import ft_yeargate as _yg
@@ -136,7 +136,7 @@ def pansou_139(kw, diagnostics=None):
     return out
 
 
-def search_139_candidates(title, dead_cache, diagnostics=None):
+def search_139_candidates(title, dead_cache, diagnostics=None, *, media_type="tv", year=None):
     raw = []
     from lib.ft_clients import query_variants as _qv
     _pol_path = os.path.join(PROJ, "ft_policy.json")
@@ -170,22 +170,20 @@ def search_139_candidates(title, dead_cache, diagnostics=None):
             if not dead_cache.is_dead(it["url"]):
                 raw.append(it)
 
-    _accepted_cores = [core_name(x) for x in _alias_titles if core_name(x)]
-    t_core = core_name(title)
     seen, uniq = set(), []
     for l in raw:
         sid = extract_share_id(l["url"])
         if not sid or sid in seen:
             continue
-        n_core = core_name(l["note"])
-        if t_core and n_core and len(t_core) >= 2:
-            _note_low = l["note"].lower()
-            _matched_any = any(
-                (ac == n_core or ac in _note_low or (len(ac) >= 3 and ac[:3] in n_core))
-                for ac in _accepted_cores if len(ac) >= 2
-            )
-            if not _matched_any:
-                continue
+        _ok_note, _note_rsn = _title_matches_note(
+            title,
+            l["note"],
+            aliases=_alias_titles[1:],
+            media_type=media_type,
+            year=year,
+        )
+        if not _ok_note:
+            continue
         seen.add(sid)
         uniq.append(l)
 
@@ -808,17 +806,6 @@ def main():
             log(f"[{cat}]「{title}」内容过滤器拦截({_ap_cf_rsn})，跳过")
             state[c["st_key"]] = {"ts": now.isoformat(), "status": "content_filtered", "reason": _ap_cf_rsn, "title": title}
             continue
-        _ap_cf_blk, _ap_cf_rsn = _cf_evaluate(
-            title=title,
-            note=title,
-            meta=meta,
-            media_type=meta.get("media_type", "tv"),
-            policy_path=os.path.join(PROJ, "ft_policy.json"),
-        )
-        if _ap_cf_blk:
-            log(f"[{cat}]「{title}」内容过滤器拦截({_ap_cf_rsn})，跳过")
-            state[c["st_key"]] = {"ts": now.isoformat(), "status": "content_filtered", "reason": _ap_cf_rsn, "title": title}
-            continue
         if yr < 2020:
             log(f"[{cat}]「{title}」TMDB 实测年份 {yr}<2020，跳过")
             state[c["st_key"]] = {"ts": now.isoformat(), "status": "pre2020", "year": yr}
@@ -837,7 +824,7 @@ def main():
             continue
         diagnostics = {}
         try:
-            uniq = search_139_candidates(title, dead_cache, diagnostics=diagnostics)
+            uniq = search_139_candidates(title, dead_cache, diagnostics=diagnostics, media_type=("movie" if cat == "电影" else "tv"), year=yr)
             resolved = resolve_links(uniq, dead_cache, diagnostics=diagnostics)
         except Exception as exc:
             _record_discovery_retry(state, c, now, "source:" + type(exc).__name__, dependency=True)
@@ -882,6 +869,27 @@ def main():
                 source_year_conflict = True
                 log(f"[{cat}]「{title}」预览文件年份与元数据冲突，拒绝此源")
                 continue
+            if cat in ("电视剧", "动漫"):
+                _vid_names = [
+                    str(x.get("name") or x.get("filename") or "")
+                    for x in pv_files
+                    if os.path.splitext(str(x.get("name") or x.get("filename") or ""))[1].lower() in _VIDEO_EXTS
+                ]
+                if _vid_names:
+                    if any(_has_bad_yr_ep(vn) for vn in _vid_names):
+                        log(f"[{cat}]「{title}」[tv-guard] 预览文件含异常年份集号(>=1900)，拒绝此源")
+                        continue
+                    if len(_vid_names) == 1 and not _has_ep_tag(_vid_names[0]):
+                        log(f"[{cat}]「{title}」[tv-guard] 单体视频缺少明确集号({_vid_names[0][:48]})，疑为网络电影/错片，拒绝此源")
+                        continue
+                    _tot_ep = meta.get("total_ep") if isinstance(meta, dict) else None
+                    _bad_rng = [
+                        vn for vn in _vid_names
+                        if (_ep_of(vn) is not None and not _valid_ep(_ep_of(vn), tmdb_total_ep=_tot_ep, is_anime=(cat == "动漫")))
+                    ]
+                    if _bad_rng:
+                        log(f"[{cat}]「{title}」[tv-guard] 预览集号超出 TMDB 合理范围({_bad_rng[0][:48]})，拒绝此源")
+                        continue
             try:
                 gate = _llm_verify(title, share_url=cand_r["url"], share_note=cand_r["note"], files=pv_files, year=yr, cat=cat, tmdb_id=tmdb_id)
             except Exception as exc:

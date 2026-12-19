@@ -12,7 +12,7 @@ import os
 import re
 from typing import Iterable
 
-from lib.ft_naming import VIDEO_EXTS, clean_media_dirname, ep_of, season_of
+from lib.ft_naming import VIDEO_EXTS, clean_media_dirname, ep_of, is_valid_episode_number, season_of
 
 MAX_PATTERN_CHARS = 180
 MAX_PATTERN_BYTES = 255
@@ -36,7 +36,7 @@ def parse_episode_identity(filename: str, path_hint: str = "") -> tuple[int, int
     if ext not in VIDEO_EXTS:
         return None
     ep = ep_of(name)
-    if not ep or ep <= 0:
+    if not is_valid_episode_number(ep):
         return None
     season = season_of(name, path_hint) if path_hint else season_of(name)
     try:
@@ -111,12 +111,13 @@ def derive_canonical_rename_pattern(base: str, cand_style: str, max_existing_ep:
     floor = rf"(?!0*{episode_numbers_upto(limit)}(?!\d))" if limit else ""
     junk = r"(?!.*(?:扫码|进群|防失联|公众号|在线文档地址))"
     suffix = r".*[.](mkv|mp4|iso|ts)$"
+    no_yr = r"(?!(?:19|20)\d{2}(?!\d))"
     if cand_style in ("sxx",):
-        cap = rf".*?[Ss]\d{{1,2}}[._ -]?[Ee]{floor}0*(\d{{1,4}})\b" + suffix
+        cap = rf".*?[Ss]\d{{1,2}}[._ -]?[Ee]{no_yr}{floor}0*(\d{{1,4}})\b" + suffix
     elif cand_style == "zh":
-        cap = rf".*?第\s*{floor}0*(\d{{1,4}})\s*[集话回]" + suffix
+        cap = rf".*?第\s*{no_yr}{floor}0*(\d{{1,4}})\s*[集话回]" + suffix
     else:
-        cap = rf"(?:[Ee](?:[Pp])?\s*)?{floor}0*(\d{{1,4}})\b" + suffix
+        cap = rf"(?:[Ee](?:[Pp])?\s*)?{no_yr}{floor}0*(\d{{1,3}})\b" + suffix
     pattern = "(?i)^" + junk + cap
     sn = max(1, int(season or 1))
     replace = f"{base} - S{sn:02d}E\\1.\\2"

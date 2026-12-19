@@ -66,6 +66,97 @@ def is_junk_filename(name):
 # ==============================================================================
 # 1. 集号、季号与结构化占位替换（修复 SGZ.34.4K.iso 漏检与 10Bit/DDP5.1 篡改）
 # ==============================================================================
+_TECH_NUM_MASK_RE = re.compile(
+    r"(?i)(?:(?<!\d)(?:19\d{2}|20\d{2})(?!\d)"
+    r"|[HhXx]\.?26[45]"
+    r"|(?:2160|1080|720|480|360)[pPiI]"
+    r"|\d{2,3}\s*fps"
+    r"|(?:8|10|12)\s*bit)"
+)
+
+_EXPLICIT_EP_PATTERNS = (
+    re.compile(r"[Ss]\d{1,2}\s*[._-]?\s*[Ee]0*(\d{1,4})(?!\d)"),
+    re.compile(r"(?:^|[^A-Za-z0-9])E(?:P)?\s*[._-]?\s*0*(\d{1,4})(?=[._\s\-\[\(\]\)】]|$)", re.I),
+    re.compile(r"\bEpisode\s*[._-]?\s*0*(\d{1,4})\b", re.I),
+    re.compile(r"第\s*0*(\d{1,4})\s*[集话回]"),
+    re.compile(r"全\s*0*(\d{1,4})\s*集"),
+)
+
+_INVALID_YEAR_EP_RE = re.compile(
+    r"(?:[Ss]\d{1,2}\s*[._-]?\s*[Ee]|(?<![A-Za-z0-9])E(?:P)?\s*[._-]?\s*|第\s*)0*(19\d{2}|20\d{2}|[2-9]\d{3})(?!\d)",
+    re.I,
+)
+
+
+def _mask_non_episode_tokens(text: str) -> str:
+    """Replace years, codecs (H.265/H264), resolutions, fps, bit-depth with safe placeholders."""
+    def _repl(m: re.Match[str]) -> str:
+        tok = m.group(0)
+        # Keep resolution/codec/fps words as non-digit markers so lookaheads like (?=...2160p) still work!
+        if re.fullmatch(r"(?:19\d{2}|20\d{2})", tok):
+            return "YEAR"
+        if re.fullmatch(r"(?i)[HhXx]\.?26[45]", tok):
+            return "CODEC"
+        return tok
+    return _TECH_NUM_MASK_RE.sub(_repl, str(text or ""))
+
+
+def is_valid_episode_number(ep: int | None, *, tmdb_total_ep: int | None = None, is_anime: bool = False) -> bool:
+    """Reject non-positive, year-like (>= 1900), or wildly out-of-range episode numbers."""
+    if ep is None or isinstance(ep, bool):
+        return False
+    try:
+        v = int(ep)
+    except (TypeError, ValueError):
+        return False
+    if v <= 0 or v >= 1900:
+        return False
+    if tmdb_total_ep is not None:
+        try:
+            tot = int(tmdb_total_ep)
+            if tot > 0:
+                ceiling = max(tot + 30, int(tot * 2.5), 100)
+                if not is_anime:
+                    ceiling = min(ceiling, max(tot + 60, 300))
+                if v > ceiling:
+                    return False
+        except (TypeError, ValueError):
+            pass
+    return True
+
+
+def has_invalid_episode_year_tag(filename: str) -> bool:
+    """Return True if filename explicitly carries a year-like episode tag such as S01E2026."""
+    s = os.path.basename(str(filename or ""))
+    m = _INVALID_YEAR_EP_RE.search(s)
+    if not m:
+        return False
+    try:
+        return int(m.group(1)) >= 1900
+    except ValueError:
+        return False
+
+
+def has_explicit_episode_tag(filename: str) -> bool:
+    """Return True ONLY when filename contains an explicit, valid episode marker (SxxExx/Exx/EPxx/第N集/全N集)."""
+    raw_base = os.path.basename(str(filename or "")).strip()
+    if not raw_base or has_invalid_episode_year_tag(raw_base):
+        return False
+    base = _MEDIA_EXT_RE.sub("", raw_base).strip()
+    if not base:
+        return False
+    for rx in _EXPLICIT_EP_PATTERNS:
+        m = rx.search(base)
+        if m:
+            try:
+                v = int(m.group(1))
+            except ValueError:
+                continue
+            if is_valid_episode_number(v) and v not in _BAD_NUMS:
+                return True
+    return False
+
+
 def ep_of(name):
     """全库唯一权威集号提取：
     1) 「第N集/话/回」最高优先（修复 S01E08.第9集 双标错位）；不含「期」（综艺交给 varietygate）。
@@ -85,55 +176,60 @@ def ep_of(name):
 
     if re.fullmatch(r"\d{1,4}", base_clean):
         v = int(base_clean)
-        if 1900 <= v <= 2035 or v == 0:
+        if not is_valid_episode_number(v):
             return None
         return v
 
     # 1) 中文集号最优先
-    m = re.search(r"第\s*(\d{1,4})\s*[集话回]", base_clean)
+    m = re.search(r"第\s*0*(\d{1,4})\s*[集话回]", base_clean)
     if m:
         v = int(m.group(1))
-        return v if v > 0 else None
+        return v if is_valid_episode_number(v) else None
 
-    # 2) SxxExx
-    m = re.search(r"[Ss]\d{1,2}\s*[._-]?\s*[Ee](\d{1,4})(?!\d)", base_clean)
+    # 2) SxxExx（严防 S01E2026 年份误判）
+    m = re.search(r"[Ss]\d{1,2}\s*[._-]?\s*[Ee]0*(\d{1,4})(?!\d)", base_clean)
     if m:
         v = int(m.group(1))
-        return v if 0 < v < 3000 else None
+        return v if is_valid_episode_number(v) else None
 
     # 3) CE / Episode / EP / E
     for pat in (
-        r"\bCE(\d{1,4})\b",
-        r"\bEpisode\s*[._-]?\s*(\d{1,4})\b",
+        r"\bCE0*(\d{1,4})\b",
+        r"\bEpisode\s*[._-]?\s*0*(\d{1,4})\b",
         r"(?:^|[^A-Za-z0-9])EP\s*[._-]?\s*0*(\d{1,4})(?!\d)",
         r"(?:^|[._\s\-\[\(【\]\)】}])E0*(\d{1,4})(?=[._\s\-\[\(\]\)】]|$)",
     ):
         m = re.search(pat, base_clean, re.I)
         if m:
             v = int(m.group(1))
-            if 0 < v < 3000 and v not in _BAD_NUMS and not (1900 <= v <= 2035):
+            if is_valid_episode_number(v) and v not in _BAD_NUMS:
                 return v
 
+    # 在进入裸数字匹配前，先剥离/屏蔽年份(19xx/20xx)、分辨率、帧率、位深、编码词
+    # 彻底防止 `2026.2160p.WEB-DL.50fps.H.265.HDR.mp4` 等纯参数文件名被误认出集号
+    tech_masked = _mask_non_episode_tokens(base_clean)
+
     # 4) 点/空/横线分隔后紧跟清晰度/编码词（如 SGZ.34.4K.iso, 167 4K.mkv, Show.08.2160p.mkv）
-    #    严防 H.265.4K / x.264.4K / DDP5.1.4K / AAC2.0.4K 误命中
+    #    严防 H.265.4K / x.264.4K / DDP5.1.4K / AAC2.0.4K / 2026.2160p 误命中
     m = re.search(
         r"(?<![HhXx]\.)(?:^|(?<!\d)\.|[_\s\-—–−\[\(【])0*(\d{1,3})"
         r"(?=[._\s\-\]\)】]+(?:4K|2160[pPiI]?|1080[pPiI]?|720[pPiI]?|UHD|HDR10?\+?|DV|DoVi|"
-        r"杜比|高码|HQ|臻彩|WEB[-_]?DL|BluRay|REMUX|HEVC|AVC|60fps|60帧|10bit|国语|中字)(?=\b|_))",
-        base_clean,
+        r"杜比|高码|HQ|臻彩|WEB[-_]?DL|BluRay|REMUX|HEVC|AVC|60fps|50fps|60帧|10bit|8bit|国语|中字)(?=\b|_))",
+        tech_masked,
         re.I,
     )
     if m:
         v = int(m.group(1))
-        if 0 < v < 1500 and v not in _BAD_NUMS:
+        if is_valid_episode_number(v) and v < 1500 and v not in _BAD_NUMS:
             return v
 
-    # 5) 行首裸数字（如 "01 the castle"、"13 4K"、"105_xxx"）
-    m = re.match(r"^0*(\d{1,3})(?=(?:[.\s_—–−-]+(?![0-9])|$))", base_clean)
-    if m:
-        v = int(m.group(1))
-        if 0 < v < 1500 and v not in _BAD_NUMS:
-            return v
+    # 5) 行首裸数字（如 "01 the castle"、"13 4K"、"105_xxx"；先排除行首 4 位年份如 2026.xxx）
+    if not re.match(r"^(?:19\d{2}|20\d{2})(?:\D|$)", base_clean):
+        m = re.match(r"^0*(\d{1,3})(?=(?:[.\s_—–−-]+(?![0-9])|$))", tech_masked)
+        if m:
+            v = int(m.group(1))
+            if is_valid_episode_number(v) and v < 1500 and v not in _BAD_NUMS:
+                return v
 
     return None
 

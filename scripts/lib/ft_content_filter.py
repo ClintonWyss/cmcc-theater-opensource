@@ -274,3 +274,109 @@ def evaluate_content(
 
 def is_blocked_content(**kwargs) -> bool:
     return evaluate_content(**kwargs)[0]
+
+
+_AUDIO_BOOK_RE = re.compile(r"有声剧|有声书|广播剧|电子书|小说|相声|评书|播客", re.I)
+_TV_MOVIE_MARKER_RE = re.compile(r"网络电影|院线电影|电影版|大电影|\[电影\]|【电影】", re.I)
+_DERIVATIVE_CONNECTOR_RE = re.compile(
+    r"^\s*(?:[:：]|之|志异|新编|奇女子|画壁|倩女|魅首|外传|前传|番外|大电影|续集|电影版)"
+)
+
+
+def title_matches_candidate_note(
+    target_title: str,
+    note: str,
+    *,
+    aliases: list[str] | None = None,
+    media_type: str = "tv",
+    year: int | None = None,
+) -> tuple[bool, str]:
+    """Strictly verify candidate share/search note matches target_title (or safe alias).
+
+    Prevents:
+      - Unrelated fuzzy hits (e.g., searching 新聊斋 returning 武动乾坤);
+      - Colon/subtitle/之 derivative web-movies matching a bare title/short alias
+        (e.g., `聊斋：魅首诡案` or `聊斋志异` matching `新聊斋` via alias `聊斋`);
+      - Explicit movie releases entering TV discovery.
+    """
+    t = str(target_title or "").strip()
+    n = str(note or "").strip()
+    if not t or not n:
+        return False, "empty_title_or_note"
+    if _AUDIO_BOOK_RE.search(n):
+        return False, "audio_or_book_rejected"
+    if media_type == "tv" and _TV_MOVIE_MARKER_RE.search(n) and not _TV_MOVIE_MARKER_RE.search(t):
+        return False, "movie_marker_in_tv_note"
+
+    t_low = t.lower()
+    n_low = n.lower()
+
+    def _check_keyword(kw: str, is_alias: bool) -> tuple[bool, str]:
+        kw_s = str(kw or "").strip()
+        if not kw_s:
+            return False, "empty_kw"
+        kw_low = kw_s.lower()
+        idx = n_low.find(kw_low)
+        if idx < 0:
+            return False, "not_found"
+
+        # Check ALL occurrences; accept only if at least one occurrence is a clean non-derivative match
+        start = 0
+        had_derivative = False
+        while True:
+            pos = n_low.find(kw_low, start)
+            if pos < 0:
+                break
+            start = pos + len(kw_low)
+            before = n[:pos]
+            after = n[pos + len(kw_low):]
+
+            # Reject when keyword is embedded inside a longer CJK/alnum word (unless primary title contains it)
+            if before and re.search(r"[\u4e00-\u9fffA-Za-z0-9]$", before):
+                # Allow e.g. `新聊斋` matching `新聊斋`, block `新聊斋` matching bare `聊斋` only via alias?
+                # If is_alias and preceding char makes it a different title (e.g., 聊斋 inside 怪聊斋), reject unless it's target_title itself.
+                if is_alias and not (before + kw_s).lower().endswith(t_low):
+                    continue
+                if not is_alias:
+                    # Allow bracket/space/punctuation before primary title; allow `剧集：新聊斋`
+                    pass
+
+            # Derivative/subtitle guard: reject `聊斋：魅首诡案`, `聊斋之xxx`, `聊斋志异`, etc.
+            # unless the exact continuation already appears in target_title itself.
+            dm = _DERIVATIVE_CONNECTOR_RE.match(after)
+            if dm:
+                tail_snippet = after[:8].strip().lower()
+                # Allow benign metadata prefix like `新聊斋：更新至12集` / `新聊斋:4K`
+                if re.match(r"^\s*[:：]\s*(?:更新|更至|全\d|第\d|S\d|E\d|4K|2160|1080|20\d{2}|19\d{2}|\[|【|\(|（)", after, re.I):
+                    pass
+                elif tail_snippet and tail_snippet[:3] not in t_low:
+                    had_derivative = True
+                    continue
+
+            # For short aliases (<= 2 chars), require strict boundary + year match (if year provided)
+            if is_alias and len(kw_s) <= 2:
+                if after and re.match(r"^[\u4e00-\u9fffA-Za-z0-9]", after):
+                    had_derivative = True
+                    continue
+                if year is not None and str(year) not in n:
+                    continue
+
+            return True, ("primary_match" if not is_alias else f"alias_match:{kw_s}")
+
+        return False, ("derivative_subtitle_mismatch" if had_derivative else "boundary_or_year_mismatch")
+
+    ok_p, rsn_p = _check_keyword(t, is_alias=False)
+    if ok_p:
+        return True, rsn_p
+
+    last_rsn = rsn_p
+    for al in (aliases or []):
+        if not al or str(al).strip().lower() == t_low:
+            continue
+        ok_a, rsn_a = _check_keyword(al, is_alias=True)
+        if ok_a:
+            return True, rsn_a
+        if rsn_a == "derivative_subtitle_mismatch":
+            last_rsn = rsn_a
+
+    return False, (last_rsn if last_rsn != "not_found" else "title_not_in_note")
