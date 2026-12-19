@@ -92,8 +92,8 @@ KEY_HUMAN_META: dict[str, tuple[str, str]] = {
         "登录本控制台的强密码；如果留空，正式模式会自动锁死为只读保护状态，不允许网页修改。",
     ),
     "FT_WEB_SESSION_SECRET": (
-        "登录凭证加密密钥",
-        "用于给浏览器登录状态加密的随机字符串（建议 32 位以上）；不填也能用，但重启后需重新登录。",
+        "登录凭证签名密钥",
+        "用于给浏览器登录 Cookie 生成 HMAC-SHA256 防篡改签名的随机字符串（建议 32 位以上）；不填也能用，但重启后需重新登录。",
     ),
     "FT_WEB_DEMO_MODE": (
         "演示模式开关",
@@ -153,8 +153,8 @@ KEY_HUMAN_META: dict[str, tuple[str, str]] = {
         "可按需填写逗号分隔的公开频道名扩展找片来源；留空则仅使用内置插件搜索。",
     ),
     "FT_PANSOU_PLUGINS": (
-        "启用的找片搜索插件",
-        "列出需要开启的找片搜索渠道，默认已选常用稳定渠道，一般不用改动。",
+        "启用的找片搜索插件（可选）",
+        "按需填写逗号分隔的搜索插件名；默认留空，由部署者自行按需配置。",
     ),
     "FT_LLM_URL": (
         "智能片名核对接口地址（可选）",
@@ -417,6 +417,14 @@ def _parse_env_example() -> dict[str, dict[str, str]]:
     return schema
 
 
+def _format_env_assignment(key: str, value: str) -> str:
+    """Format a KEY=VALUE line safely so values containing $, spaces, or quotes round-trip cleanly."""
+    if value and any(ch in value for ch in (" ", "\t", "$", "#", '"', "'", "`", "\\")):
+        escaped = value.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$")
+        return f'{key}="{escaped}"'
+    return f"{key}={value}"
+
+
 def _read_env_file(path: Path) -> dict[str, str]:
     values: dict[str, str] = {}
     if not path.is_file():
@@ -429,7 +437,11 @@ def _read_env_file(path: Path) -> dict[str, str]:
         k = k.strip()
         v = v.strip()
         if len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
-            v = v[1:-1]
+            quote = v[0]
+            inner = v[1:-1]
+            if quote == '"':
+                inner = inner.replace('\\"', '"').replace("\\$", "$").replace("\\\\", "\\")
+            v = inner
         if k:
             values[k] = v
     return values
@@ -603,7 +615,7 @@ def update_config(updates: dict[str, str], demo_mode: bool = False) -> dict[str,
             if stripped and not stripped.startswith("#") and "=" in stripped:
                 key = stripped.split("=", 1)[0].strip()
                 if key in merged:
-                    lines_out.append(f"{key}={merged[key]}")
+                    lines_out.append(_format_env_assignment(key, merged[key]))
                     seen.add(key)
                     continue
             lines_out.append(raw)
@@ -612,7 +624,7 @@ def update_config(updates: dict[str, str], demo_mode: bool = False) -> dict[str,
 
     for k in changed_keys:
         if k not in seen:
-            lines_out.append(f"{k}={merged[k]}")
+            lines_out.append(_format_env_assignment(k, merged[k]))
 
     try:
         env_path.parent.mkdir(parents=True, exist_ok=True)

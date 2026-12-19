@@ -113,6 +113,28 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Validate Docker Compose configurations (default & custom LAN IP)
+        run: |
+          # Validate default (unset FT_HOST_LAN_IP) and custom FT_HOST_LAN_IP expansions
+          docker compose -f docker/docker-compose.yml config -q
+          FT_HOST_LAN_IP=192.0.2.10 docker compose -f docker/docker-compose.yml config -q
+          docker compose -f docker/docker-compose.yml --profile edge config -q
+          docker compose -f docker/docker-compose.playback-pilot.yml config -q
+          # Verify zero duplicate host port bindings in rendered compose config
+          for lan_ip in "" "127.0.0.1" "192.0.2.10"; do
+            FT_HOST_LAN_IP="$lan_ip" docker compose -f docker/docker-compose.yml config --format json | python3 -c '
+          import json, sys
+          doc = json.load(sys.stdin)
+          for svc, cfg in (doc.get("services") or {}).items():
+              seen = set()
+              for p in (cfg.get("ports") or []):
+                  key = (p.get("host_ip"), str(p.get("published")), p.get("protocol", "tcp"))
+                  assert key not in seen, f"Duplicate port binding in {svc}: {key}"
+                  seen.add(key)
+          '
+          done
+          echo "docker compose config passed for default, 127.0.0.1, and 192.0.2.10."
+
       - name: Build ft-web Docker image
         run: docker build -f docker/web/Dockerfile -t ft-web-ci .
 

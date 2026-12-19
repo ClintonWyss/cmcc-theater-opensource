@@ -51,7 +51,11 @@ def load_dotenv(env_path: Optional[str] = None, override: bool = False) -> Optio
                 if not key:
                     continue
                 if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
-                    val = val[1:-1]
+                    quote = val[0]
+                    inner = val[1:-1]
+                    if quote == '"':
+                        inner = inner.replace('\\"', '"').replace("\\$", "$").replace("\\\\", "\\")
+                    val = inner
                 if override or key not in os.environ:
                     os.environ[key] = val
             loaded_path = path

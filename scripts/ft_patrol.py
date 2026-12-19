@@ -14,6 +14,7 @@ import os, re, sys, time, json, urllib.request, urllib.parse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib.ft_preview_cache import cached_preview_batch
 from lib.ft_common import CASX_BASE, OL_BASE, PROJ, CasxClient, OpenListClient, ep_of as _common_ep_of
+from lib.ft_env import pansou_url as _env_pansou_url
 _CASX_CLI = CasxClient()
 _OL_CLI = OpenListClient()
 CASX = CASX_BASE
@@ -280,7 +281,7 @@ if not _PIPELINE_MODE:
 # 4) 观察名单
 for kw in WATCH:
     try:
-        url = "http://127.0.0.1:17080/api/search?kw=" + urllib.parse.quote(kw)
+        url = _env_pansou_url() + "/api/search?kw=" + urllib.parse.quote(kw)
         req = urllib.request.Request(url)
         with urllib.request.urlopen(req, timeout=120) as resp:
             d = json.loads(resp.read().decode("utf-8", "replace"))
@@ -329,7 +330,7 @@ except Exception:
 # 6) 占位管家（2026-10-11: 重算占位 + 重放；2026-10-16 前挂 bulk 补齐新"更新中"目录）
 try:
     import subprocess as _sp
-    # 2026-11-18: 已移除过时的 v1 ft_placeholder_bulk.py（统一由晨间 DAG Stage 4 的 ft_placeholder_bulk2 负责）
+    # 占位批量生成已统一收口至晨间 DAG Stage 4 的 ft_placeholder_bulk2 负责
     if not _PIPELINE_MODE:
         try:
             _r_ed = _sp.run(["python3", os.path.join(PROJ, "scripts", "ft_empty_dirs.py"), "--apply"],

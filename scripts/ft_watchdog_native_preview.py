@@ -7,6 +7,8 @@ Normal local 139 budget accounting, a serialized paced request lock and 9596
 circuit-breaker records may be written. No task or media is modified. Runtime
 inspection brackets native scope requests; complete trees remain mandatory.
 """
+from __future__ import annotations
+
 import hashlib
 import fcntl
 import http.client
@@ -17,17 +19,19 @@ import stat
 import subprocess
 import time
 
+from urllib.parse import urlsplit
+
 from lib.ft_clients import CircuitBreaker139, TOKEN_FILE, OL_TOKEN_FILE
+from lib.ft_env import (
+    casx_origin as _env_casx_origin,
+    cloud_mount_139 as _env_cloud_mount_139,
+    cloud_root as _env_cloud_root,
+    openlist_url as _env_openlist_url,
+)
 from lib.ft_guards import classify_api139, record_api139
 
 SCHEMA = "ft.watchdog.native-directory-scope.v1"
-API_ORIGIN = "http://127.0.0.1:5115"
-CONTAINER = "cloud-auto-save-x"
-CONFIGURED_IMAGE = "ozoo0/cloud-auto-save-x@sha256:5332097ee611e4aa5005c95540fe238c1c66f45e836c2fab1b20018924d3a8cc"
-IMAGE_ID = "sha256:c380eb2469e6613cf5dc7b7787e711f8dd9cea3843bdb759d595be46c734716c"
-BINARY_SHA256 = "2bee2c510aeae27ed49e0f3b39eb27f54c4ecfa0b1075927307b10bbcb5bafff"
-BUNDLE_SHA256 = "bb21ababc6a08e1a2a23323790edf7706aeb46b91683b4b2d40ccafa96f0d2dd"
-BUNDLE_PATH = "/assets/useDramaTaskLauncher-BmJ0wbUS.js"
+CONTAINER = os.environ.get("FT_CASX_CONTAINER", "cloud-auto-save-x")
 EXCLUDED_DIRECTORY_MARKER = "未启用目录转存"
 MAX_ITEMS = 200
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
@@ -37,6 +41,43 @@ REQUEST_FIELDS = ("account_name", "taskname", "pattern", "replace", "sort_index"
 ROOT_ENTRY_FIELDS = frozenset(("name", "size", "is_dir", "file_name_re", "name_re", "file_name_saved"))
 FINGERPRINT_FIELDS = frozenset(("containerId", "imageId", "configuredImage", "binarySha256",
                                 "frontendBundleSha256", "apiOrigin"))
+
+
+def _api_origin() -> str:
+    return _env_casx_origin()
+
+
+def _expected_fingerprint_policy() -> dict[str, str]:
+    """Load operator-pinned runtime fingerprint expectations from explicit environment variables."""
+    policy = {
+        "configuredImage": os.environ.get("FT_NATIVE_PREVIEW_IMAGE", "").strip(),
+        "imageId": os.environ.get("FT_NATIVE_PREVIEW_IMAGE_ID", "").strip(),
+        "binarySha256": os.environ.get("FT_NATIVE_PREVIEW_BINARY_SHA256", "").strip(),
+        "frontendBundleSha256": os.environ.get("FT_NATIVE_PREVIEW_BUNDLE_SHA256", "").strip(),
+        "bundlePath": os.environ.get("FT_NATIVE_PREVIEW_BUNDLE_PATH", "").strip(),
+    }
+    require(all(policy.values()), "native_preview_fingerprint_unconfigured")
+    return policy
+
+
+def _service_endpoint(service: str) -> tuple[str, int, str, set[str]]:
+    if service == "casx":
+        parsed = urlsplit(_api_origin())
+        return (
+            parsed.hostname or "127.0.0.1",
+            parsed.port or (443 if parsed.scheme == "https" else 80),
+            TOKEN_FILE,
+            {"/api/tasks/share/preview", "/api/tasks/share/preview-batch"},
+        )
+    if service == "openlist":
+        parsed = urlsplit(_env_openlist_url())
+        return (
+            parsed.hostname or "127.0.0.1",
+            parsed.port or (443 if parsed.scheme == "https" else 80),
+            OL_TOKEN_FILE,
+            {"/api/fs/list"},
+        )
+    raise NativePreviewError("native_preview_endpoint_forbidden")
 
 
 class NativePreviewError(Exception):
@@ -71,11 +112,9 @@ def _existing_token(path):
 
 def _fixed_post(service, endpoint, payload, timeout):
     """One bounded HTTP request; HTTPConnection never follows a Location header."""
-    allowed = {"casx": (5115, TOKEN_FILE, {"/api/tasks/share/preview", "/api/tasks/share/preview-batch"}),
-               "openlist": (5245, OL_TOKEN_FILE, {"/api/fs/list"})}
-    require(service in allowed and endpoint in allowed[service][2], "native_preview_endpoint_forbidden")
+    host, port, token_file, allowed_paths = _service_endpoint(service)
+    require(endpoint in allowed_paths, "native_preview_endpoint_forbidden")
     require(type(timeout) in (int, float) and 0 < timeout <= 120, "native_preview_timeout_invalid")
-    port, token_file, _paths = allowed[service]
     connection = None
     try:
         token = _existing_token(token_file)
@@ -91,7 +130,7 @@ def _fixed_post(service, endpoint, payload, timeout):
             classification_path = endpoint[4:] if service == "casx" else endpoint
             kind, count = classify_api139(service, "POST", classification_path, payload)
             record_api139(kind, count)
-            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+            connection = http.client.HTTPConnection(host, port, timeout=timeout)
             connection.request("POST", endpoint, body=json.dumps(payload).encode("utf-8"),
                 headers={"Content-Type": "application/json", "Authorization":
                          ("Bearer " + token if service == "casx" else token)})
@@ -131,7 +170,8 @@ class ReadOnlyPreviewClient:
 
 class ReadOnlyOpenListClient:
     def fs_list(self, path, page=1, per_page=1000, refresh=False, timeout=90):
-        require(isinstance(path, str) and path.startswith("/139/家庭影院/")
+        scope_prefix = _env_cloud_mount_139().rstrip("/") + "/" + _env_cloud_root().strip("/") + "/"
+        require(isinstance(path, str) and path.startswith(scope_prefix)
                 and all(part not in (".", "..") for part in path.split("/")),
                 "native_preview_destination_out_of_scope")
         return _fixed_post("openlist", "/api/fs/list", {"path": path, "password": "", "page": page,
@@ -159,19 +199,26 @@ def build_request(context):
 
 
 def check_fingerprint(value):
+    policy = _expected_fingerprint_policy()
     require(isinstance(value, dict) and set(value) == FINGERPRINT_FIELDS,
             "native_preview_fingerprint_invalid")
     require(isinstance(value["containerId"], str) and re.fullmatch(r"[0-9a-f]{64}", value["containerId"]),
             "native_preview_fingerprint_invalid")
-    require(value["imageId"] == IMAGE_ID and value["configuredImage"] == CONFIGURED_IMAGE
-            and value["binarySha256"] == BINARY_SHA256
-            and value["frontendBundleSha256"] == BUNDLE_SHA256 and value["apiOrigin"] == API_ORIGIN,
+    require(value["imageId"] == policy["imageId"] and value["configuredImage"] == policy["configuredImage"]
+            and value["binarySha256"] == policy["binarySha256"]
+            and value["frontendBundleSha256"] == policy["frontendBundleSha256"]
+            and value["apiOrigin"] == _api_origin(),
             "native_preview_runtime_unapproved")
     return value
 
 
 def runtime_fingerprint():
-    """Inspect only selected non-secret Docker properties and fixed local paths."""
+    """Inspect only selected non-secret Docker properties and configured local endpoint."""
+    policy = _expected_fingerprint_policy()
+    api_origin = _api_origin()
+    parsed = urlsplit(api_origin)
+    host = parsed.hostname or "127.0.0.1"
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
     template = ('{"containerId":{{json .Id}},"imageId":{{json .Image}},'
                 '"configuredImage":{{json .Config.Image}},"running":{{json .State.Running}},'
                 '"ports":{{json .NetworkSettings.Ports}}}')
@@ -182,14 +229,15 @@ def runtime_fingerprint():
         metadata = json.loads(result.stdout)
         require(metadata.get("running") is True, "native_preview_runtime_not_running")
         ports = (metadata.get("ports") or {}).get("5115/tcp") or []
-        require(any(item.get("HostIp") == "127.0.0.1" and item.get("HostPort") == "5115"
-                    for item in ports if isinstance(item, dict)), "native_preview_api_binding_unproven")
+        if host in ("127.0.0.1", "localhost"):
+            require(any(item.get("HostIp") == "127.0.0.1" and item.get("HostPort") == str(port)
+                        for item in ports if isinstance(item, dict)), "native_preview_api_binding_unproven")
         result = subprocess.run(["docker", "exec", CONTAINER, "sha256sum", "/app/dl302"],
                                 capture_output=True, text=True, check=True, timeout=20)
         binary_sha = result.stdout.split()[0]
-        connection = http.client.HTTPConnection("127.0.0.1", 5115, timeout=15)
+        connection = http.client.HTTPConnection(host, port, timeout=15)
         try:
-            connection.request("GET", BUNDLE_PATH)
+            connection.request("GET", policy["bundlePath"])
             response = connection.getresponse()
             require(response.status == 200, "native_preview_bundle_unavailable")
             bundle = response.read(256001)
@@ -198,7 +246,7 @@ def runtime_fingerprint():
             connection.close()
         return check_fingerprint({key: metadata[key] for key in ("containerId", "imageId", "configuredImage")} | {
             "binarySha256": binary_sha, "frontendBundleSha256": hashlib.sha256(bundle).hexdigest(),
-            "apiOrigin": API_ORIGIN})
+            "apiOrigin": api_origin})
     except NativePreviewError:
         raise
     except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, IndexError,

@@ -109,9 +109,25 @@ def api_auth_session(request: Request) -> dict[str, Any]:
 
 @app.post("/api/auth/login")
 def api_auth_login(payload: LoginRequest, request: Request, response: Response) -> dict[str, Any]:
+    client_ip = auth.extract_client_ip(request)
+    retry_after = auth.check_login_rate_limit(client_ip)
+    if retry_after > 0:
+        raise HTTPException(
+            status_code=429,
+            detail=f"登录失败次数过多，请 {retry_after} 秒后再试",
+            headers={"Retry-After": str(retry_after)},
+        )
     ok, reason = auth.verify_credentials(payload.username, payload.password)
     if not ok:
+        locked = auth.record_login_failure(client_ip)
+        if locked > 0:
+            raise HTTPException(
+                status_code=429,
+                detail=f"登录失败次数过多，已临时锁定 {locked} 秒，请稍后再试",
+                headers={"Retry-After": str(locked)},
+            )
         raise HTTPException(status_code=401, detail=reason)
+    auth.clear_login_failures(client_ip)
     auth.set_session_cookie(response, payload.username.strip(), request)
     return {
         "authenticated": True,

@@ -21,7 +21,7 @@ name: cmcc-theater
 
 services:
   cloud-auto-save-x:
-    image: ozoo0/cloud-auto-save-x:latest
+    image: ozoo0/cloud-auto-save-x:v1.0.9
     container_name: cloud-auto-save-x
     restart: unless-stopped
     stop_grace_period: 60s
@@ -40,7 +40,6 @@ services:
     networks:
       - ft-net
     ports:
-      - "127.0.0.1:${FT_CASX_PORT:-5115}:5115"
       - "${FT_HOST_LAN_IP:-127.0.0.1}:${FT_CASX_PORT:-5115}:5115"
     dns:
       - "${FT_DNS_PRIMARY:-223.5.5.5}"
@@ -127,7 +126,6 @@ services:
     networks:
       - ft-net
     ports:
-      - "127.0.0.1:${FT_OPENLIST_PORT:-5245}:5244"
       - "${FT_HOST_LAN_IP:-127.0.0.1}:${FT_OPENLIST_PORT:-5245}:5244"
     dns:
       - "${FT_DNS_PRIMARY:-223.5.5.5}"
@@ -171,7 +169,6 @@ services:
     networks:
       - ft-net
     ports:
-      - "127.0.0.1:${FT_PANSOU_PORT:-17080}:80"
       - "${FT_HOST_LAN_IP:-127.0.0.1}:${FT_PANSOU_PORT:-17080}:80"
     dns:
       - "${FT_DNS_PRIMARY:-223.5.5.5}"
@@ -180,7 +177,7 @@ services:
       - TZ=${TZ:-Asia/Shanghai}
       - DOMAIN=${FT_HOST_LAN_IP:-127.0.0.1}
       - CHANNELS=${FT_PANSOU_CHANNELS:-}
-      - ENABLED_PLUGINS=${FT_PANSOU_PLUGINS:-aipan,diduan,dygang,huban,ikantv,lou1,meitizy,melost,miosou,muou,shandian,xiaoyu,xiaozhang}
+      - ENABLED_PLUGINS=${FT_PANSOU_PLUGINS:-}
       - CACHE_ENABLED=true
       - CACHE_TTL=45
       - MAX_CONCURRENCY=100
@@ -250,7 +247,6 @@ services:
     networks:
       - ft-net
     ports:
-      - "127.0.0.1:${FT_WEB_PORT:-8080}:${FT_WEB_PORT:-8080}"
       - "${FT_HOST_LAN_IP:-127.0.0.1}:${FT_WEB_PORT:-8080}:${FT_WEB_PORT:-8080}"
     dns:
       - "${FT_DNS_PRIMARY:-223.5.5.5}"
@@ -270,17 +266,14 @@ services:
       - FT_PANSOU_URL=http://pansou:80
     volumes:
       # ========================================================================
-      # 【安全默认：只读看状态模式】
-      # 默认把 _fill 挂载为 :ro（只读），开箱即可查看运行概览、50 项体检与历史记录，
-      # 防止误点造成片库改动。
-      #
-      # 【如需在网页里直接点播、触发同步或保存系统设置，请按下面 2 步修改】
-      #   第 1 步：把下面第 1 行末尾的 :ro 改成 :rw，并取消第 2 行 .env 挂载前的 # 注释；
-      #   第 2 步：在项目根目录 .env 里填好 FT_WEB_ADMIN_PASSWORD（管理后台登录密码），
-      #            再运行 docker compose -f docker/docker-compose.yml --env-file .env up -d ft-web
+      # 【最小必要挂载 + 密码门禁（Fail-Closed）】
+      # - 未在 .env 中设置 FT_WEB_ADMIN_PASSWORD 时，登录与写接口自动锁死（401/403）。
+      # - 默认仅挂载控制中心真实闭环所需的 4 项路径（_fill、.env、configs/nginx、nginx-public），
+      #   不挂载宿主机 data/、strm/、strm_raw/、.admin_pw 或 Docker Socket。
+      # - 如需严格只读观测，可将下方 _fill 与 .env 末尾的 :rw 改为 :ro（写操作返回 rc=78）。
       # ========================================================================
-      - ../_fill:/app/_fill:ro
-      # - ../.env:/app/.env:rw
+      - ../_fill:/app/_fill:rw
+      - ../.env:/app/.env:rw
       - ../configs/nginx:/app/configs/nginx:ro
       - ../nginx-public:/app/nginx-public
     healthcheck:

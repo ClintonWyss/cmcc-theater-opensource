@@ -7,7 +7,9 @@ import hmac
 import json
 import os
 import secrets
+import threading
 import time
+from collections import deque
 from typing import Any
 
 from fastapi import Cookie, HTTPException, Request, Response
@@ -17,6 +19,91 @@ SESSION_TTL_SECONDS = 12 * 3600
 DEMO_DEFAULT_PASSWORD = "demo-preview-2026"
 
 _EPHEMERAL_SECRET = secrets.token_hex(32)
+_RATE_LOCK = threading.Lock()
+_FAILED_ATTEMPTS: dict[str, deque[float]] = {}
+_LOCKED_UNTIL: dict[str, float] = {}
+
+
+def _const_eq(left: str, right: str) -> bool:
+    """Constant-time UTF-8 comparison (handles non-ASCII/Chinese credentials safely)."""
+    return hmac.compare_digest(left.encode("utf-8"), right.encode("utf-8"))
+
+
+def _login_max_attempts() -> int:
+    try:
+        return max(1, int(os.environ.get("FT_WEB_LOGIN_MAX_ATTEMPTS", "5")))
+    except ValueError:
+        return 5
+
+
+def _login_window_seconds() -> int:
+    try:
+        return max(10, int(os.environ.get("FT_WEB_LOGIN_WINDOW_SEC", "60")))
+    except ValueError:
+        return 60
+
+
+def _login_lockout_seconds() -> int:
+    try:
+        return max(10, int(os.environ.get("FT_WEB_LOGIN_LOCKOUT_SEC", "60")))
+    except ValueError:
+        return 60
+
+
+def reset_login_rate_limiter() -> None:
+    """Clear in-memory login failure windows (for deterministic tests)."""
+    with _RATE_LOCK:
+        _FAILED_ATTEMPTS.clear()
+        _LOCKED_UNTIL.clear()
+
+
+def extract_client_ip(request: Request) -> str:
+    peer = (request.client.host if request.client else "") or "unknown"
+    trusted = os.environ.get("FT_TRUSTED_PROXY_IP", "").strip()
+    if trusted and peer == trusted:
+        xff = request.headers.get("x-forwarded-for", "").strip()
+        if xff:
+            first = xff.split(",", 1)[0].strip()
+            if first:
+                return first
+    return peer
+
+
+def check_login_rate_limit(client_key: str, now: float | None = None) -> int:
+    """Return remaining retry-after seconds (>0) if blocked, or 0 if allowed."""
+    ts = float(now if now is not None else time.monotonic())
+    with _RATE_LOCK:
+        until = _LOCKED_UNTIL.get(client_key, 0.0)
+        if until > ts:
+            return max(1, int(until - ts + 0.999))
+        if until and until <= ts:
+            _LOCKED_UNTIL.pop(client_key, None)
+        return 0
+
+
+def record_login_failure(client_key: str, now: float | None = None) -> int:
+    """Record a failed login attempt; return lockout seconds if threshold reached."""
+    ts = float(now if now is not None else time.monotonic())
+    window = _login_window_seconds()
+    max_attempts = _login_max_attempts()
+    lockout = _login_lockout_seconds()
+    with _RATE_LOCK:
+        bucket = _FAILED_ATTEMPTS.setdefault(client_key, deque())
+        cutoff = ts - window
+        while bucket and bucket[0] < cutoff:
+            bucket.popleft()
+        bucket.append(ts)
+        if len(bucket) >= max_attempts:
+            _LOCKED_UNTIL[client_key] = ts + lockout
+            bucket.clear()
+            return lockout
+        return 0
+
+
+def clear_login_failures(client_key: str) -> None:
+    with _RATE_LOCK:
+        _FAILED_ATTEMPTS.pop(client_key, None)
+        _LOCKED_UNTIL.pop(client_key, None)
 
 
 def is_demo_mode() -> bool:
@@ -66,7 +153,7 @@ def verify_session_token(token: str | None) -> dict[str, Any] | None:
         return None
     b64, sig = token.split(".", 1)
     expected = _sign(b64)
-    if not hmac.compare_digest(sig, expected):
+    if not _const_eq(sig, expected):
         return None
     try:
         padded = b64 + "=" * (-len(b64) % 4)
@@ -82,17 +169,17 @@ def verify_session_token(token: str | None) -> dict[str, Any] | None:
 
 def verify_credentials(username: str, password: str) -> tuple[bool, str]:
     expected_user = configured_admin_user()
-    if not hmac.compare_digest(username.strip(), expected_user):
+    if not _const_eq(username.strip(), expected_user):
         return False, "管理员账号或登录密码不对，请核对后再试"
 
     configured_pw = configured_admin_password()
     if configured_pw:
-        if hmac.compare_digest(password, configured_pw):
+        if _const_eq(password, configured_pw):
             return True, "ok"
         return False, "管理员账号或登录密码不对，请核对后再试"
 
     if is_demo_mode():
-        if hmac.compare_digest(password, DEMO_DEFAULT_PASSWORD):
+        if _const_eq(password, DEMO_DEFAULT_PASSWORD):
             return True, "demo_ok"
         return False, "演示模式密码不对，请输入页面上方显示的默认体验密码"
 
