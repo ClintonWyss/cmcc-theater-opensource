@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import threading
 import time
 import urllib.error
@@ -85,12 +86,51 @@ def _proc_parent(pid):
             fields = f.read().rsplit(")", 1)[1].split()
         return int(fields[1]), fields[19]
     except (OSError, ValueError, IndexError):
+        pass
+    # POSIX / macOS fallback when /proc is unavailable (dev/CI hosts).
+    try:
+        env = dict(os.environ, LC_ALL="C")
+        proc = subprocess.run(
+            ["ps", "-o", "ppid=,lstart=", "-p", str(int(pid))],
+            capture_output=True,
+            text=True,
+            timeout=2,
+            env=env,
+        )
+        if proc.returncode != 0:
+            return None, None
+        line = proc.stdout.strip()
+        if not line:
+            return None, None
+        parts = line.split(None, 1)
+        if len(parts) != 2 or not parts[0].isdigit():
+            return None, None
+        start_sig = hashlib.sha256(parts[1].strip().encode("utf-8")).hexdigest()[:16]
+        return int(parts[0]), start_sig
+    except (OSError, subprocess.SubprocessError, ValueError):
         return None, None
 
 
+def build_writer_owner_token(pid=None):
+    """Build a verifiable FT_WRITER_OWNER token for the current lock holder."""
+    target_pid = os.getpid() if pid is None else int(pid)
+    _parent, started = _proc_parent(target_pid)
+    if not started:
+        return ""
+    return f"{target_pid}:{started}"
+
+
+def _writer_lock_path():
+    state_dir = os.environ.get("FT_STATE_DIR")
+    if state_dir:
+        return os.path.join(state_dir, "writer.lock")
+    root = os.environ.get("FT_PROJECT_ROOT") or os.environ.get("FT_BASE_DIR") or PROJECT
+    return os.path.join(root, "_fill", "writer.lock")
+
+
 def _inherited_writer():
-    raw = os.environ.get("FT_WRITER_OWNER", "").split(":")
-    if len(raw) != 2 or not raw[0].isdigit():
+    raw = os.environ.get("FT_WRITER_OWNER", "").split(":", 1)
+    if len(raw) != 2 or not raw[0].isdigit() or not raw[1]:
         return False
     owner = int(raw[0])
     pid = os.getpid()
@@ -119,7 +159,7 @@ def mutation_lock(timeout=90):
     if _inherited_writer():
         yield
         return
-    lock_path = os.path.join(PROJECT, "_fill", "writer.lock")
+    lock_path = _writer_lock_path()
     os.makedirs(os.path.dirname(lock_path), exist_ok=True)
     with open(lock_path, "a+") as lock:
         deadline = time.monotonic() + timeout
@@ -133,8 +173,9 @@ def mutation_lock(timeout=90):
                 time.sleep(0.2)
         previous = os.environ.get("FT_WRITER_OWNER")
         previous_local = getattr(_WRITER_LOCAL, "owner_pid", None)
-        _parent, started = _proc_parent(os.getpid())
-        os.environ["FT_WRITER_OWNER"] = f"{os.getpid()}:{started}"
+        owner_tok = build_writer_owner_token(os.getpid())
+        if owner_tok:
+            os.environ["FT_WRITER_OWNER"] = owner_tok
         _WRITER_LOCAL.owner_pid = os.getpid()
         try:
             yield

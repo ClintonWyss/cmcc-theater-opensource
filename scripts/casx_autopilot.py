@@ -59,9 +59,11 @@ except Exception:
     _yg = None
     _vg = None
 
+from lib.ft_env import pansou_url as _env_pansou_url  # noqa: E402
+
 STATE_PATH = os.path.join(PROJ, "autopilot_state.json")
 LOG = os.path.join(PROJ, "autopilot.log")
-PANSOU_LOCAL = "http://127.0.0.1:17080/api/search"
+PANSOU_LOCAL = _env_pansou_url() + "/api/search"
 MAX_RESOLVE = 12
 BLACK_NOTES = (
     "有声", "广播剧", "母带", "歌曲", "专辑", "伴奏", "课程", "教程",
@@ -141,7 +143,8 @@ def search_139_candidates(title, dead_cache, diagnostics=None):
             break
         q = urllib.parse.quote(q_kw)
         try:
-            st, sug = CLIENT.request("GET", f"/tasks/suggestions?q={q}&sources=pansou,hdhive,net&drive_type=cloud139", timeout=25)
+            sug_src = urllib.parse.quote(os.environ.get("FT_CASX_SUGGESTION_SOURCES", "pansou,net").strip() or "pansou,net")
+            st, sug = CLIENT.request("GET", f"/tasks/suggestions?q={q}&sources={sug_src}&drive_type=cloud139", timeout=25)
         except Exception as exc:
             st, sug = 0, None
             if diagnostics is not None:

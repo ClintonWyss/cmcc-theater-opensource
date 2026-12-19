@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Modular healthcheck subpackage (47 checks split by domain)."""
+"""Modular healthcheck subpackage (55 checks split by domain)."""
 import json
 import sqlite3
 import subprocess

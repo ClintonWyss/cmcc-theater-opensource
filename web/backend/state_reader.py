@@ -1,12 +1,12 @@
 """Strictly read-only state reader for _fill/* telemetry and jobs.db.
 
 ZERO upstream 139 API requests, ZERO writes to data/*.db or strm/.
+Never fabricates hardcoded "ok" topology states when live probes or snapshots are absent.
 """
 from __future__ import annotations
 
 import contextlib
 import json
-import os
 import sqlite3
 import sys
 import time
@@ -57,6 +57,53 @@ def _classify_check_domain(item_name: str, index: int) -> str:
         return "platform"
     buckets = ("core", "library", "ops", "platform")
     return buckets[index % 4]
+
+
+def _find_alert_check(alert: dict[str, Any], keywords: tuple[str, ...]) -> dict[str, Any] | None:
+    raw_results = alert.get("results") or alert.get("checks") or []
+    if not isinstance(raw_results, list):
+        return None
+    for rec in raw_results:
+        if not isinstance(rec, dict):
+            continue
+        item = str(rec.get("item") or "").lower()
+        if any(kw.lower() in item for kw in keywords):
+            return rec
+    return None
+
+
+def _level_to_topo_status(level: str | None) -> str:
+    lv = str(level or "").lower()
+    if lv == "ok":
+        return "ok"
+    if lv == "warn":
+        return "warn"
+    if lv in ("err", "error"):
+        return "error"
+    return "unknown"
+
+
+def _derive_service_node(
+    probe_services: dict[str, Any],
+    probe_key: str,
+    alert: dict[str, Any],
+    alert_keywords: tuple[str, ...],
+    ok_metric: str,
+) -> tuple[str, str]:
+    probe = probe_services.get(probe_key)
+    if isinstance(probe, dict) and "ok" in probe:
+        if probe.get("ok"):
+            ms = int(probe.get("latency_ms") or 0)
+            return "ok", f"{ok_metric} · {ms} ms" if ms > 0 else ok_metric
+        return "error", sanitize_text(str(probe.get("detail") or "探测异常"), 48)
+
+    rec = _find_alert_check(alert, alert_keywords)
+    if rec:
+        st = _level_to_topo_status(rec.get("level"))
+        metric = sanitize_text(str(rec.get("verdict") or ok_metric), 48)
+        return st, metric
+
+    return "unknown", "暂无检测记录"
 
 
 def read_jobs(limit: int = 80) -> dict[str, Any]:
@@ -155,10 +202,13 @@ def read_live_overview() -> dict[str, Any]:
     outbox = _read_json("personal_feishu_outbox.json") or {}
     content = _read_json("content_audit.json") or {}
     backup = _read_json("backup_export_state.json") or {}
+    live_probe = _read_json("web_live_probe.json") or {}
     jobs = read_jobs(limit=30)
 
+    probe_services = live_probe.get("services") if isinstance(live_probe.get("services"), dict) else {}
     p0_checks = p0.get("checks") if isinstance(p0.get("checks"), dict) else {}
-    p0_ok = all(bool(v.get("ok")) for v in p0_checks.values() if isinstance(v, dict)) if p0_checks else False
+    has_p0 = bool(p0_checks)
+    p0_ok = all(bool(v.get("ok")) for v in p0_checks.values() if isinstance(v, dict)) if has_p0 else False
     p0_latency_ms = int(p0.get("playback_latency_ms") or p0.get("latency_ms") or 0)
 
     budget_used = int(budget.get("total") or budget.get("used") or 0)
@@ -185,10 +235,46 @@ def read_live_overview() -> dict[str, Any]:
     dav_domain = ft_env.dav_domain()
     pub_port = ft_env.public_port()
 
+    pansou_st, pansou_metric = _derive_service_node(
+        probe_services, "pansou", alert, ("pansou", "搜源引擎"), "本地搜索在线"
+    )
+    openlist_st, openlist_metric = _derive_service_node(
+        probe_services, "openlist", alert, ("139 云盘", "多网盘挂载"), "挂载服务在线"
+    )
+    if has_p0 and isinstance(p0_checks.get("casx_health"), dict):
+        casx_st = "ok" if p0_checks["casx_health"].get("ok") else "error"
+        casx_metric = f"{int(strm.get('published_count') or 0)} 部影片" if strm else ("核心服务在线" if casx_st == "ok" else "核心服务异常")
+    else:
+        casx_st, casx_metric = _derive_service_node(
+            probe_services, "casx", alert, ("casx api", "片库整理核心"), "核心服务在线"
+        )
+
+    if has_p0:
+        nginx_st = "ok" if p0_ok else "warn"
+        nginx_metric = f"{p0_latency_ms} ms · 检测正常" if p0_ok else "线路待检查"
+        cdn_st = "ok" if p0_ok else "warn"
+        cdn_metric = "零家庭宽带上行中转" if p0_ok else "直连线路异常"
+    else:
+        nginx_st, nginx_metric = "unknown", "暂无线路检测"
+        cdn_st, cdn_metric = "unknown", "暂无线路检测"
+
+    if isinstance(paused, dict):
+        strm_st, strm_metric = "error", "已触发防误删暂停"
+    elif strm and (int(strm.get("published_count") or strm.get("total") or 0) > 0 or strm.get("publish_status") == "ok"):
+        strm_st, strm_metric = "ok", f"{int(strm.get('published_count') or strm.get('total') or 0)} 部只读目录"
+    elif isinstance(probe_services.get("webdav"), dict):
+        wd_ok = bool(probe_services["webdav"].get("ok"))
+        strm_st = "ok" if wd_ok else "error"
+        strm_metric = "只读 WebDAV 在线" if wd_ok else "只读 WebDAV 异常"
+    else:
+        strm_st, strm_metric = "unknown", "暂无同步记录"
+
+    any_probe_ok = any(isinstance(v, dict) and v.get("ok") for v in probe_services.values())
+
     return {
         "mode": "live",
         "generated_at": time.time(),
-        "system_online": p0_ok or bool(strm) or bool(alert),
+        "system_online": p0_ok or any_probe_ok or bool(strm) or bool(alert),
         "strm_publish_paused": (
             {
                 "paused": True,
@@ -217,7 +303,7 @@ def read_live_overview() -> dict[str, Any]:
             "hourly_series": [],
         },
         "strm_publish": {
-            "status": str(strm.get("publish_status") or ("paused" if paused else "ok")),
+            "status": str(strm.get("publish_status") or ("paused" if paused else ("ok" if strm else "unknown"))),
             "total_strm": int(strm.get("published_count") or strm.get("total") or 0),
             "raw_count": int(strm.get("raw_count") or strm.get("total") or 0),
             "placeholders": int(strm.get("placeholder_count") or 0),
@@ -242,13 +328,13 @@ def read_live_overview() -> dict[str, Any]:
             "mv_endpoint": f"{mv_domain}:{pub_port}",
             "dav_endpoint": f"{dav_domain}:{pub_port}",
             "nodes": [
-                {"id": "pansou", "label": "找片搜索引擎", "sub": "本地多渠道聚合", "status": "ok", "metric": "本地搜索在线"},
-                {"id": "openlist", "label": "多网盘自动同步", "sub": "移动云盘为主 + 备用盘", "status": "ok", "metric": "大文件分片上传"},
-                {"id": "casx", "label": "核心片库整理引擎", "sub": "自动转存与生成只读目录", "status": "ok" if p0_ok else "warn", "metric": f"{int(strm.get('published_count') or 0)} 部影片"},
-                {"id": "nginx", "label": "免流直连看片入口", "sub": f"{mv_domain}:{pub_port}", "status": "ok" if p0_ok else "warn", "metric": f"{p0_latency_ms} ms · 检测正常" if p0_ok else "线路待检查"},
-                {"id": "cdn139", "label": "移动云盘官方直连", "sub": "视频直接发往播放器", "status": "ok" if p0_ok else "warn", "metric": "不占家里宽带上传"},
-                {"id": "strm", "label": "只读片库与播放器", "sub": f"{dav_domain}/dav/", "status": "error" if paused else "ok", "metric": "只读防误删目录"},
-                {"id": "pilot", "label": "独立测试播放通道", "sub": "仅限指定测试设备使用", "status": "ok" if pilot_active else "idle", "metric": "已开启" if pilot_active else "当前已关闭"},
+                {"id": "pansou", "label": "找片搜索引擎", "sub": "本地多渠道聚合", "status": pansou_st, "metric": pansou_metric},
+                {"id": "openlist", "label": "多网盘自动同步", "sub": "移动云盘为主 + 备用盘", "status": openlist_st, "metric": openlist_metric},
+                {"id": "casx", "label": "核心片库整理引擎", "sub": "自动转存与生成只读目录", "status": casx_st, "metric": casx_metric},
+                {"id": "nginx", "label": "官方 302 直连看片入口", "sub": f"{mv_domain}:{pub_port}", "status": nginx_st, "metric": nginx_metric},
+                {"id": "cdn139", "label": "移动云盘官方直连", "sub": "视频直接发往播放器", "status": cdn_st, "metric": cdn_metric},
+                {"id": "strm", "label": "只读片库与播放器", "sub": f"{dav_domain}/dav/", "status": strm_st, "metric": strm_metric},
+                {"id": "pilot", "label": "独立测试播放通道", "sub": "仅限指定测试设备使用", "status": "ok" if pilot_active else "idle", "metric": "已开启" if pilot_active else "未部署"},
             ],
         },
     }
@@ -291,8 +377,20 @@ def read_live_health_and_jobs() -> dict[str, Any]:
     }
 
 
+_RELAY_STATE_MAP = {
+    "UPLOADING": ("uploading", "relaying", 60),
+    "DOWNLOADING": ("uploading", "relaying", 35),
+    "VERIFYING": ("verifying", "relaying", 90),
+    "APPROVED_QUEUED": ("queued", "relaying", 0),
+    "PAUSED_GATE": ("queued", "relaying", 0),
+    "PUBLISHED": ("done", "completed", 100),
+    "FAILED": ("failed", "stalled", 0),
+}
+
+
 def read_live_media_pipeline() -> dict[str, Any]:
     lifecycle = _read_json("task_lifecycle.json") or {}
+    relay_ledger = _read_json("relay_ledger.json") or {}
     relay_q = _read_json("relay_queue.json") or _read_json("chart_gap_queue.json") or {}
     content = _read_json("content_audit.json") or {}
     strm = _read_json("strm_publish_state.json") or {}
@@ -327,25 +425,77 @@ def read_live_media_pipeline() -> dict[str, Any]:
                 idx += 1
 
     queue_list = []
+    seen_jids: set[str] = set()
+    ledger_jobs = relay_ledger.get("jobs") if isinstance(relay_ledger, dict) else None
+    if isinstance(ledger_jobs, dict):
+        for jid, j in list(ledger_jobs.items())[-30:]:
+            if not isinstance(j, dict):
+                continue
+            job_id = str(j.get("job_id") or jid)
+            seen_jids.add(job_id)
+            raw_state = str(j.get("state") or "APPROVED_QUEUED").upper()
+            q_status, item_status, pct = _RELAY_STATE_MAP.get(raw_state, ("queued", "relaying", 0))
+            est_gb = round(float(j.get("estimated_bytes") or 0) / (1024 ** 3), 1)
+            title = sanitize_text(str(j.get("title") or "未命名队列项"), 80)
+            queue_list.append(
+                {
+                    "job_id": job_id,
+                    "title": title,
+                    "provider": str(j.get("provider") or j.get("source_mode") or "多盘补源"),
+                    "status": q_status,
+                    "priority": str(j.get("priority") or "normal"),
+                    "size_gb": est_gb,
+                    "progress_pct": pct,
+                }
+            )
+            items.append(
+                {
+                    "id": f"relay-{job_id}",
+                    "title": title,
+                    "subtitle": f"RELAY {job_id[-8:].upper()}",
+                    "year": int(j.get("year") or 2026),
+                    "category": "电影" if str(j.get("media_type") or "") == "movie" else "剧集",
+                    "resolution": "多盘补源",
+                    "source": "多盘补源中转",
+                    "episodes_done": 1 if item_status == "completed" else 0,
+                    "episodes_total": max(1, len(j.get("episodes") or [])) if isinstance(j.get("episodes"), list) else 1,
+                    "status": item_status,
+                    "audit": "verified" if item_status == "completed" else "pending",
+                    "size_gb": est_gb,
+                    "theme": themes[idx % len(themes)],
+                }
+            )
+            idx += 1
+
     raw_q = relay_q.get("items") or relay_q.get("queue") or []
     if isinstance(raw_q, list):
         for qit in raw_q[:30]:
-            if isinstance(qit, dict):
-                queue_list.append(
-                    {
-                        "job_id": str(qit.get("id") or qit.get("job_id") or ""),
-                        "title": sanitize_text(qit.get("title") or "未命名队列项", 80),
-                        "provider": str(qit.get("provider") or "139"),
-                        "status": str(qit.get("status") or "queued"),
-                        "priority": str(qit.get("priority") or "normal"),
-                        "size_gb": float(qit.get("size_gb") or 0.0),
-                        "progress_pct": int(qit.get("progress_pct") or 0),
-                    }
-                )
+            if not isinstance(qit, dict):
+                continue
+            jid = str(qit.get("id") or qit.get("job_id") or qit.get("gap_id") or "")
+            if jid and jid in seen_jids:
+                continue
+            queue_list.append(
+                {
+                    "job_id": jid,
+                    "title": sanitize_text(qit.get("title") or "未命名队列项", 80),
+                    "provider": str(qit.get("provider") or "139"),
+                    "status": str(qit.get("status") or "queued"),
+                    "priority": str(qit.get("priority") or "normal"),
+                    "size_gb": float(qit.get("size_gb") or 0.0),
+                    "progress_pct": int(qit.get("progress_pct") or 0),
+                }
+            )
+
+    # Only expose filter tabs backed by real Live telemetry (never permanently-empty ghost tabs)
+    available_statuses: list[str] = ["relaying", "stalled", "archived"]
+    if any(it["status"] == "completed" for it in items):
+        available_statuses.append("completed")
 
     return {
         "mode": "live",
         "media_items": items,
+        "available_statuses": available_statuses,
         "relay_queue": queue_list,
         "pilot_enabled": pilot_registry.is_file(),
         "strm_total": int(strm.get("published_count") or strm.get("total") or 0),

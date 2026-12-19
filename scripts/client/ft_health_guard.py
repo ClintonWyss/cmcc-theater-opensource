@@ -4,7 +4,7 @@ from __future__ import annotations
 
 架构与隔离原则：
 1. 服务端（NAS）不持有外部告警凭据，`scripts/ft_nas_alert.py` 仅在服务端本机计算巡检结果并写入：
-   - `_fill/nas_alert_state.json`（最新 50 项巡检状态快照）
+   - `_fill/nas_alert_state.json`（最新 55 项巡检状态快照）
    - `_fill/personal_feishu_outbox.json`（按需触发的通知待发队列）
 2. 本控制端守护通过 SSH 定时拉取上述状态文件并投递告警（或由 Phase-2 Web 管理台直接消费）：
    - 正常状态 100% 静默，不发送例行播报；

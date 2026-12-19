@@ -5,7 +5,7 @@
 1. 废除逐任务 `OpenList fs/list(refresh=True)` + `sleep(0.8)` 的慢速阻塞查询（原耗时 5~7 分钟且打击 139 接口），
    改为直接读取刚刷新完的 SQLite `drive_account_lsdir_cache`（耗时降至 <25 秒，0 次 139 API 消耗，0 令牌泄漏）；
 2. 统一复用 `ft_common.ep_of` 与 `edition_key`（避免不同季被误报为 SPLIT）；
-3. PanSou 接口改为本机环回 `127.0.0.1:17080`。
+3. PanSou 接口统一经 `ft_env.pansou_url()`（`FT_PANSOU_URL`）读取。
 输出：`_fill/stale_scan.json`
 """
 import collections
@@ -22,9 +22,10 @@ import urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib.ft_common import DB_PATH, PROJ, VIDEO_EXTS, atomic_write_json, core_name, edition_key, ep_of
 from lib.ft_preview_cache import cached_preview
+from lib.ft_env import pansou_url as _env_pansou_url
 
 OUT = os.path.join(PROJ, "_fill", "stale_scan.json")
-PANSOU = "http://127.0.0.1:17080"
+PANSOU = _env_pansou_url()
 CACHE = os.path.join(PROJ, "_fill", "stale_search_cache.json")
 
 

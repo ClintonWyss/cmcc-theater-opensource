@@ -14,6 +14,7 @@ const DOT_FILL: Record<string, string> = {
   warn: "#F59E0B",
   error: "#EF4444",
   idle: "#71717A",
+  unknown: "#52525B",
 };
 
 const BORDER_STROKE: Record<string, string> = {
@@ -21,6 +22,7 @@ const BORDER_STROKE: Record<string, string> = {
   warn: "#78350F",
   error: "#7F1D1D",
   idle: "#27272A",
+  unknown: "#27272A",
 };
 
 interface BoxSpec {
@@ -59,7 +61,7 @@ export const TopologyGraph: React.FC<Props> = ({
             播放线路状态与工作流程
           </h2>
           <p className="mt-0.5 text-xs text-zinc-500">
-            播放器只读浏览影片目录，点击播放后直接走移动云盘官方免流线路看片，不占家里宽带上传流量
+            播放器只读浏览影片目录，点击播放后经 302 跳转移动云盘官方 CDN 直连拉流，零家庭宽带上行中转
           </p>
         </div>
         <div className="flex items-center gap-3 font-mono text-[11px] tabular-nums">
@@ -110,7 +112,7 @@ export const TopologyGraph: React.FC<Props> = ({
             第三步 · 安全对外入口
           </text>
           <text x="924" y="22" fill="#71717A" fontSize="10" fontFamily="Inter, PingFang SC, sans-serif">
-            第四步 · 免流看片与测试
+            第四步 · 官方直连看片与测试
           </text>
 
           {/* Connections */}
@@ -179,8 +181,8 @@ export const TopologyGraph: React.FC<Props> = ({
           {/* Render nodes */}
           {LAYOUT.map((box) => {
             const node = byId.get(box.id);
-            const status = node?.status || "ok";
-            const dotColor = DOT_FILL[status] || DOT_FILL.ok;
+            const status = node?.status || "unknown";
+            const dotColor = DOT_FILL[status] || DOT_FILL.unknown;
             const strokeColor = BORDER_STROKE[status] || "#27272A";
             return (
               <g key={box.id} transform={`translate(${box.x}, ${box.y})`}>

@@ -37,9 +37,11 @@ LIFECYCLE_PATH = os.path.join(PROJ, "_fill", "task_lifecycle.json")
 ARCHIVE_PATH = os.path.join(PROJ, "_fill", "stall_archive.json")
 WATCH_STATE = os.path.join(PROJ, "watch_state.json")
 PAUSED_OBSERVE = os.path.join(PROJ, "_fill", "watchdog_paused_observe.json")
-PANSOU = "http://127.0.0.1:17080/api/search?kw="
 sys.path.insert(0, os.path.join(PROJ, "scripts"))
 from lib.ft_common import atomic_write_json, core_name, ep_of, extract_share_id, is_permanent_ban_text  # noqa: E402
+from lib.ft_env import pansou_url as _env_pansou_url  # noqa: E402
+
+PANSOU = _env_pansou_url() + "/api/search?kw="
 from lib.ft_episode_naming import is_canonical_episode_name  # noqa: E402
 from lib.ft_mount_gate import count_main_episodes, is_special_or_extra  # noqa: E402
 from lib.ft_stall_official import (  # noqa: E402

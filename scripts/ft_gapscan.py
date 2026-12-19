@@ -36,12 +36,13 @@ from lib.ft_common import (
     schedule_tier,
     season_of,
 )
+from lib.ft_env import pansou_url as _env_pansou_url
 
 STATE = os.path.join(PROJ, "gapscan_state.json")
 LOG = os.path.join(PROJ, "gapscan.log")
 WATCH_STATE = os.path.join(PROJ, "watch_state.json")
 LAGWATCH_JSON = os.path.join(PROJ, "_fill", "lagwatch.json")
-PANSOU = "http://127.0.0.1:17080/api/search?cloud_types=mobile&kw="
+PANSOU = _env_pansou_url() + "/api/search?cloud_types=mobile&kw="
 DEADLINE = 210
 NOISE = ("预告", "PV", "花絮", "彩蛋", "特辑", "先导", "幕后", "OST", "主题曲", "片尾曲", " MV", "MV_")
 

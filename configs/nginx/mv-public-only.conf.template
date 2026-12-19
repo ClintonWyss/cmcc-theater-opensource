@@ -3,7 +3,7 @@
 # ==============================================================================
 # Render with: bash configs/nginx/render-nginx.sh (reads .env -> nginx-public/)
 #
-# Traffic Flow (Zero-Rating 302 Architecture):
+# Traffic Flow (Official CDN 302 Direct Playback Architecture):
 #   Edge TLS Proxy (:${FT_PUBLIC_PORT}) -> CASX container Nginx (:5115)
 #     - ${FT_MV_DOMAIN}  : Allows ONLY /dl/* (HTTP 302 -> CMCC 139 official CDN),
 #                          /pilot/* (revocable per-device sidecar), and /_unaired_notice.mp4.
@@ -210,7 +210,7 @@ server {
         return 302 ${FT_PUBLIC_MV_BASE}/_unaired_notice.mp4;
     }
 
-    # Main 302 zero-rating playback path (CASX backend :9000 issues 302 -> CMCC 139 CDN)
+    # Main 302 direct playback path (CASX backend :9000 issues 302 -> CMCC 139 CDN)
     location ^~ /dl/ {
         limit_req zone=ft_dl_per_ip burst=120 nodelay;
         limit_req_status 429;

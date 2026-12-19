@@ -43,6 +43,7 @@ from lib.ft_common import (
     qscore,
     season_of,
 )
+from lib.ft_env import pansou_url as _env_pansou_url
 from lib.ft_llm_gate import verify_candidate
 from lib.ft_safety import serialized_main
 from ft_filmly_normalizer import derive_initial_movie_rename, derive_initial_series_rename, wait_lsdir_refresh
@@ -52,7 +53,8 @@ PENDING_DEL = os.path.join(PROJ, "_fill", "vod_delete_pending.json")
 STRM_ROOT = os.path.join(PROJ, "strm")
 RAW_STRM_ROOT = os.path.join(PROJ, "strm_raw")
 PLACEHOLDER_LIST = os.path.join(PROJ, "placeholder_list.json")
-PANSOU_LOCAL = "http://127.0.0.1:17080/api/search"
+PANSOU_LOCAL = _env_pansou_url() + "/api/search"
+SUGGESTION_SOURCES = os.environ.get("FT_CASX_SUGGESTION_SOURCES", "pansou,net").strip() or "pansou,net"
 
 BLACK_NOTES = (
     "有声", "广播剧", "母带", "歌曲", "专辑", "伴奏", "课程", "教程",
@@ -127,9 +129,9 @@ def fetch_candidates(casx, query, dead_cache, standby):
     for sb in standby.get_candidates(query, dead_cache=dead_cache):
         raw.append({"url": sb["url"], "note": sb.get("note") or query, "dt": ""})
 
-    # 2) CASX suggestions (pansou + hdhive + net)
+    # 2) CASX suggestions (configurable via FT_CASX_SUGGESTION_SOURCES)
     q_enc = urllib.parse.quote(query)
-    st, sug = casx.request("GET", f"/tasks/suggestions?q={q_enc}&sources=pansou,hdhive,net&drive_type=cloud139", timeout=45)
+    st, sug = casx.request("GET", f"/tasks/suggestions?q={q_enc}&sources={urllib.parse.quote(SUGGESTION_SOURCES)}&drive_type=cloud139", timeout=45)
     if st == 200 and isinstance(sug, dict):
         for it in (sug.get("data") or []):
             u = normalize_139_share_url(it.get("shareurl") or "", context_text=it.get("taskname") or "", password=it.get("password") or it.get("pwd") or "")

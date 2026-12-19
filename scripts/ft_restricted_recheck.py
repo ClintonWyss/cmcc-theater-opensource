@@ -21,11 +21,12 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib.ft_common import DB_PATH, PROJ, STRM_DIR, atomic_write_json, core_name, send_feishu_notify  # noqa: E402
+from lib.ft_env import pansou_url as _env_pansou_url  # noqa: E402
 from lib.ft_safety import load_policy, probe_media  # noqa: E402
 from ft_content_audit import cloud_path  # noqa: E402
 
 STATE = os.path.join(PROJ, "_fill", "restricted_recheck.json")
-PANSOU = "http://127.0.0.1:17080/api/search"
+PANSOU = _env_pansou_url() + "/api/search"
 
 
 def group_ack_targets(ack_map, strm_root=STRM_DIR):

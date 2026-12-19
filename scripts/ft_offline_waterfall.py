@@ -40,11 +40,15 @@ import uuid
 from pathlib import Path
 
 PROJ = Path(os.environ.get("FT_BASE_DIR") or Path(__file__).resolve().parents[1])
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from lib.ft_env import openlist_url as _env_openlist_url, pansou_url as _env_pansou_url  # noqa: E402
+
 RELAY_TMP = PROJ / "_relay_tmp"
 LEDGER_PATH = PROJ / "_fill/waterfall_jobs.json"
 OPENLIST_DB = Path(os.environ.get("FT_OPENLIST_DIR") or (PROJ / "runtime" / "openlist")) / "data" / "data.db"
-OPENLIST_API = "http://127.0.0.1:5245"
-PANSOU_API = "http://127.0.0.1:17080/api/search"
+OPENLIST_API = _env_openlist_url()
+PANSOU_API = _env_pansou_url() + "/api/search"
 
 VOL1_MOUNT = Path(os.environ.get("FT_DATA_VOLUME") or PROJ)
 DISK_PAUSE_BYTES = 100 * (1024 ** 3)   # 100 GiB hard pause gate

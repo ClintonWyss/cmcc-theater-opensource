@@ -35,6 +35,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib.ft_common import PROJ, STRM_DIR, atomic_write_json, ep_of, send_feishu_notify  # noqa: E402
+from lib.ft_env import casx_api_url as _env_casx_api_url, webdav_url as _env_webdav_url  # noqa: E402
 from lib.ft_guards import record_api139
 from lib.ft_episode_identity import episode_key, episode_present
 from lib.ft_naming import season_of  # noqa: E402
@@ -172,7 +173,7 @@ def _resolve_pinned_ipv6(host=None):
 
 def check_casx_api():
     try:
-        with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:5115/api/health"), timeout=_timeout(5)) as r:
+        with urllib.request.urlopen(urllib.request.Request(_env_casx_api_url() + "/health"), timeout=_timeout(5)) as r:
             body = json.loads(r.read().decode("utf-8", "replace"))
         db_ok = bool(body.get("db_connected") if "db_connected" in body else body.get("db"))
         ok = (r.status == 200 and str(body.get("status") or "").lower() == "ok" and db_ok)
@@ -185,8 +186,9 @@ def check_casx_api():
 
 def check_webdav():
     # 1) ft-webdav /ping + /api/public/settings (验证进程与 SQLite 正常)
+    dav_base = _env_webdav_url()
     try:
-        with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:5246/ping"), timeout=_timeout(5)) as r:
+        with urllib.request.urlopen(urllib.request.Request(dav_base + "/ping"), timeout=_timeout(5)) as r:
             b = r.read(64).decode("utf-8", "replace").strip()
             if r.status != 200 or b != "pong":
                 return False, f"ft-webdav /ping HTTP {r.status} {b[:30]}"
@@ -195,7 +197,7 @@ def check_webdav():
     except Exception as e:
         return False, f"ft-webdav /ping {type(e).__name__}: {str(e)[:60]}"
     try:
-        with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:5246/api/public/settings"), timeout=_timeout(5)) as r:
+        with urllib.request.urlopen(urllib.request.Request(dav_base + "/api/public/settings"), timeout=_timeout(5)) as r:
             j = json.loads(r.read().decode("utf-8", "replace"))
             if r.status != 200 or j.get("code") != 200:
                 return False, f"ft-webdav settings code={j.get('code')}"

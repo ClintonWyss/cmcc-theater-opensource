@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""ft_healthcheck.py —— 家庭影院系统一键健康巡检（只读 · 50 项模块化编排）
+"""ft_healthcheck.py —— 家庭影院系统一键健康巡检（只读 · 55 项模块化编排）
 
 模块划分（scripts/checks/）：
   - core_checks.py     核心设施、STRM/孤儿/占位、任务执行、播放探针、备份与磁盘
@@ -39,13 +39,14 @@ from checks.library_checks import run_library_checks  # noqa: E402
 from checks.ops_checks import run_ops_checks  # noqa: E402
 from checks.platform_checks import run_platform_checks  # noqa: E402
 from lib.ft_common import atomic_write_json  # noqa: E402
+from lib.ft_env import casx_api_url as _env_casx_api_url, openlist_url as _env_openlist_url  # noqa: E402
 from lib.ft_safety import morning_pipeline_busy  # noqa: E402
 
 PROJ = os.environ.get("FT_BASE_DIR") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STRM = PROJ + "/strm"
 DB = PROJ + "/data/app.db"
-OL = "http://127.0.0.1:5245"
-CASX = "http://127.0.0.1:5115/api"
+OL = _env_openlist_url()
+CASX = _env_casx_api_url()
 SNAP = PROJ + "/_fill/sizes139.json"
 
 _P0_IMMEDIATE_ITEMS = frozenset({
@@ -195,9 +196,11 @@ def main(argv=None):
         for w in warn:
             print("  %s %s: %s" % ("⚠️" if w["level"] == "warn" else "❌", w["item"], w["verdict"]))
 
-        jf = "/tmp/ft_health.json"
+        jf = os.environ.get("FT_HEALTH_JSON_DEFAULT") or "/tmp/ft_health.json"
         if "--json" in argv:
-            jf = argv[argv.index("--json") + 1]
+            j_idx = argv.index("--json")
+            if j_idx + 1 < len(argv) and not str(argv[j_idx + 1]).startswith("-"):
+                jf = argv[j_idx + 1]
         atomic_write_json(
             jf,
             {"schema": 2, "ts": time.strftime("%FT%T"), "generated_at": time.time(), "complete": True, "results": results, "source_sha256": {rel: __import__("hashlib").sha256(open(os.path.join(os.path.dirname(__file__), rel), "rb").read()).hexdigest() for rel in ("ft_healthcheck.py", "checks/ops_checks.py", "checks/platform_checks.py")}},

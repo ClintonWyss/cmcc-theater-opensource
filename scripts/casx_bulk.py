@@ -24,16 +24,17 @@ from lib.ft_common import (
     is_4k_source as _is_4k_source,
     qscore as _common_qscore,
 )
+from lib.ft_env import casx_api_url as _env_casx_api_url, pansou_url as _env_pansou_url
 
 PROJ = os.environ.get("FT_BASE_DIR") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BASE = "http://127.0.0.1:5115/api"
+BASE = _env_casx_api_url()
 TOKEN_FILE = os.path.join(PROJ, ".session_token")
 PW_FILE = os.path.join(PROJ, ".admin_pw")
 STATE_FILE = os.path.join(PROJ, "bulk_state.json")
 REPORT_FILE = os.path.join(PROJ, "bulk_report.json")
 LOG = os.path.join(PROJ, "bulk.log")
 STRM_DIR = os.path.join(PROJ, "strm")
-PANSOU = "http://127.0.0.1:17080/api/search"
+PANSOU = _env_pansou_url() + "/api/search"
 _CASX = _CasxClient()
 DEFAULT_MEDIA_GUARD_PATTERN = (
     r"(?i)^(?!.*(?:扫码进群|防失联|公众号|在线文档地址|[-_.]temp[.]|_[0-9]{8}_[0-9]{6}))"

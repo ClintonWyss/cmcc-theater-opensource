@@ -15,8 +15,12 @@
 import json, os, re, sys, time, sqlite3, datetime, urllib.request, urllib.error, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
+if os.path.dirname(os.path.abspath(__file__)) not in sys.path:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from lib.ft_env import casx_api_url as _env_casx_api_url  # noqa: E402
+
 PROJ = os.environ.get("FT_BASE_DIR") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BASE = "http://127.0.0.1:5115/api"
+BASE = _env_casx_api_url()
 DB = os.path.join(PROJ, "data/app.db")
 LOG = os.path.join(PROJ, "_fill/yeargate.log")
 REPORT = os.path.join(PROJ, "_fill/yeargate_report.json")

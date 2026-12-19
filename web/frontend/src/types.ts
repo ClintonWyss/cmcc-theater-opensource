@@ -28,7 +28,7 @@ export interface TopologyNode {
   id: string;
   label: string;
   sub: string;
-  status: "ok" | "warn" | "error" | "idle";
+  status: "ok" | "warn" | "error" | "idle" | "unknown";
   metric: string;
 }
 
@@ -129,6 +129,7 @@ export interface RelayQueueItem {
 export interface MediaPipelineData {
   mode: "demo" | "live";
   media_items: MediaItem[];
+  available_statuses?: MediaItem["status"][];
   relay_queue: RelayQueueItem[];
   pilot_enabled: boolean;
   strm_total: number;

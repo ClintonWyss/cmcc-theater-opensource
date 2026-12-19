@@ -24,7 +24,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib.ft_common import core_name, ep_of, season_of, VIDEO_EXTS, OpenListClient
 from lib.ft_listing import list_directory_complete
 from lib.ft_episode_identity import episode_present
-BASE = "http://127.0.0.1:5115/api"
+from lib.ft_env import casx_api_url as _env_casx_api_url
+BASE = _env_casx_api_url()
 OUT = PROJ + "/_fill/completed_report.json"
 LOG = PROJ + "/_fill/completed.log"
 KEEP = ("更新", "更至", "连载", "年番", "未完", "未完结", "待续", "点映")

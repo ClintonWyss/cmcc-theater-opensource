@@ -55,6 +55,7 @@ from lib.ft_139_uploader import (  # noqa: E402
     select_rate_limit_bps,
     verify_139_uploaded_file,
 )
+from lib.ft_env import pansou_url as _env_pansou_url  # noqa: E402
 from ft_chart_sync import is_blocked_release_text  # noqa: E402
 
 POLICY_PATH = PROJ / "ft_policy.json"
@@ -63,7 +64,7 @@ QUEUE_PATH = PROJ / "_fill/chart_gap_queue.json"
 LOCK_PATH = Path("/tmp/ft_relay_pipeline.lock")
 TRANSIT_ROOT = Path(os.environ.get("FT_TRANSIT_DIR") or (PROJ / "runtime" / "_ft_transit"))
 VOL1_MOUNT = Path(os.environ.get("FT_DATA_VOLUME") or PROJ)
-PANSOU_API = "http://127.0.0.1:17080/api/search"
+PANSOU_API = _env_pansou_url() + "/api/search"
 GUANGYA_API = "https://api.guangyapan.com"
 _NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 # Hard hygiene floors: prevent trailers / truncated fragments from entering the library.

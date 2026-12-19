@@ -26,6 +26,7 @@ PROJ = Path(os.environ.get("FT_BASE_DIR") or Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJ / "scripts"))
 
 from lib.ft_clients import CasxClient  # noqa: E402
+from lib.ft_env import pansou_url as _env_pansou_url  # noqa: E402
 from lib.ft_tmdb import TMDBHelper  # noqa: E402
 from lib.ft_naming import edition_key  # noqa: E402
 
@@ -33,7 +34,7 @@ POLICY_PATH = PROJ / "ft_policy.json"
 QUEUE_PATH = PROJ / "_fill/chart_gap_queue.json"
 DB_PATH = PROJ / "data/app.db"
 STRM_DIR = PROJ / "strm"
-PANSOU_API = "http://127.0.0.1:17080/api/search"
+PANSOU_API = _env_pansou_url() + "/api/search"
 _NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 DEFAULT_BLOCKED_KW = (

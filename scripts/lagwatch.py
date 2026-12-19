@@ -32,11 +32,12 @@ from lib.ft_common import (
     VIDEO_EXTS,
     is_junk_filename,
 )
+from lib.ft_env import pansou_url as _env_pansou_url
 
 OUT = os.path.join(PROJ, "_fill", "lagwatch.json")
 SCAN_STATE = os.path.join(PROJ, "_fill", "lagwatch_scan_state.json")
 AIRING_FILE = os.path.join(PROJ, "_fill", "airing_schedule.json")
-PANSOU = "http://127.0.0.1:17080/api/search?kw="
+PANSOU = _env_pansou_url() + "/api/search?kw="
 RES = {"480", "576", "720", "1080", "2160", "4k", "2k", "8k"}
 DEEP = "--deep" in sys.argv
 QUIET = "--quiet" in sys.argv

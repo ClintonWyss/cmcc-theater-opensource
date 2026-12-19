@@ -40,8 +40,9 @@ from lib.ft_common import (
     qscore,
     schedule_tier,
 )
+from lib.ft_env import pansou_url as _env_pansou_url
 
-PS = "http://127.0.0.1:17080"
+PS = _env_pansou_url()
 LOG = os.path.join(PROJ, "_fill", "multisrc.log")
 STATE = os.path.join(PROJ, "_fill", "multisrc_state.json")
 LASTRUN = os.path.join(PROJ, "_fill", "multisrc_last.txt")

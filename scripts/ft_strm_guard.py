@@ -25,6 +25,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib.ft_common import CasxClient, PROJ, atomic_write_json, ep_of, send_feishu_notify  # noqa: E402
+from lib.ft_env import casx_api_url as _env_casx_api_url  # noqa: E402
 from lib.ft_guards import load_strm_allow_prefixes
 from ft_strm_publish import validate_strm_text  # noqa: E402
 
@@ -228,7 +229,7 @@ def generate_state(publish_wait_sec=15.0, lock_held=False, readonly=False):
     try:
         if readonly:
             # Strict zero-write probe: never refresh login cache or write ledger
-            req = urllib.request.Request("http://127.0.0.1:5115/api/health")
+            req = urllib.request.Request(_env_casx_api_url() + "/health")
             with urllib.request.urlopen(req, timeout=5) as r:
                 if r.status != 200:
                     return "unknown"

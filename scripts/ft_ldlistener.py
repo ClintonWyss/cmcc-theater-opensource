@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # [DEPRECATED BY POLICY: ld_listener_enabled=false; retained read-only for test compatibility]
 # -*- coding: utf-8 -*-
-"""ft_ldlistener v2: Linux DO「移动云盘」tag 监听器 (2026-11-18 Phase-2 升级版)
+"""ft_ldlistener v2: 外部 RSS 分享源监听器（默认按策略关闭，需用户主动配置 FT_RSS_FEED_URL）
 修复与提升：
 1. 补齐 edition_key 全库任务 + STRM 目录同剧防重（修复原版仅看本地 400 条 sid 导致重复建目录的 Bug）
 2. 修复 extract_share_id 带参数污染问题，接入 CircuitBreaker139 与 StandbySourceStore

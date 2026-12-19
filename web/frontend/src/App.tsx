@@ -92,49 +92,26 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleVodAction = async (payload: {
-    action: "search" | "delete" | "enqueue";
-    title: string;
-    media_type: "movie" | "tv" | "anime";
-    priority: "normal" | "high";
-  }) => {
+  const handleVodSearch = async (title: string) => {
     setBusyAction("vod");
     try {
-      const res = await api.runVod(payload);
+      const res = await api.runVod({
+        action: "search",
+        title,
+        media_type: "tv",
+        priority: "normal",
+      });
       setToast(res);
-      await loadAll();
       return res;
     } finally {
       setBusyAction(null);
     }
   };
 
-  const handleStrmPublish = async () => {
-    setBusyAction("strm");
-    try {
-      const res = await api.runStrmPublish();
-      setToast(res);
-      await loadAll();
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
-  const handleRelayRun = async (dryRun: boolean) => {
+  const handleRelayStatusCheck = async () => {
     setBusyAction("relay");
     try {
-      const res = await api.runRelay(dryRun);
-      setToast(res);
-      await loadAll();
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
-  const handlePilotToggle = async (enabled: boolean) => {
-    setBusyAction("pilot");
-    try {
-      const res = await api.togglePilot(enabled);
+      const res = await api.runRelay(true);
       setToast(res);
       await loadAll();
     } finally {
@@ -248,12 +225,9 @@ export const App: React.FC = () => {
           {activeTab === "media" && media && (
             <MediaPipelinePage
               data={media}
-              writesEnabled={session.writes_enabled}
               busyAction={busyAction}
-              onVodAction={handleVodAction}
-              onStrmPublish={handleStrmPublish}
-              onRelayRun={handleRelayRun}
-              onPilotToggle={handlePilotToggle}
+              onVodSearch={handleVodSearch}
+              onRelayStatusCheck={handleRelayStatusCheck}
             />
           )}
           {activeTab === "health" && healthJobs && (

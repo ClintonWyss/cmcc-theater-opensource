@@ -27,8 +27,12 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+if os.path.dirname(os.path.abspath(__file__)) not in sys.path:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from lib.ft_env import casx_api_url as _env_casx_api_url  # noqa: E402
+
 PROJ = os.environ.get("FT_BASE_DIR") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BASE = "http://127.0.0.1:5115/api"
+BASE = _env_casx_api_url()
 DB = PROJ + "/data/app.db"
 LOG = PROJ + "/_fill/varietygate.log"
 WHITELIST = PROJ + "/_fill/variety_whitelist.txt"
