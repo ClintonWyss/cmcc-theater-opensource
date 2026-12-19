@@ -20,6 +20,7 @@ import json
 import os
 import re
 import socket
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -27,8 +28,111 @@ import urllib.request
 import uuid as _uuid
 from pathlib import Path
 
-from personal_card_runtime import atomic_write_json
-import feishu_standard_card as _card
+DEFAULT_CARD_BUDGET_BYTES = 28 * 1024
+_VOLATILE_TS_RE = re.compile(
+    r"\b20\d{2}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2}|\s*\(CST\))?"
+)
+
+
+def atomic_write_json(path: Path | str, data: object, mode: int = 0o600) -> None:
+    """Atomically write JSON with restricted permissions using stdlib only."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=target.name + ".tmp.", dir=str(target.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            os.fchmod(fh.fileno(), mode)
+            json.dump(data, fh, ensure_ascii=False, indent=2, sort_keys=True)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, str(target))
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
+def validate_card_budget(obj: object, max_bytes: int = DEFAULT_CARD_BUDGET_BYTES) -> int:
+    """Validate that a Feishu card or message payload is JSON-serializable and within size budget."""
+    raw = json.dumps(obj, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    if len(raw) > max_bytes:
+        raise ValueError(f"card_budget_exceeded:{len(raw)}>{max_bytes}")
+    return len(raw)
+
+
+def _strip_volatile_fields(obj: object) -> object:
+    if isinstance(obj, dict):
+        return {
+            k: _strip_volatile_fields(v)
+            for k, v in obj.items()
+            if k not in ("occurred_at", "timestamp", "generated_at", "sent_at")
+        }
+    if isinstance(obj, list):
+        return [_strip_volatile_fields(v) for v in obj]
+    if isinstance(obj, str):
+        return _VOLATILE_TS_RE.sub("<TS>", obj)
+    return obj
+
+
+def card_business_fingerprint(card: dict) -> str:
+    """Compute a stable SHA-256 fingerprint of a Card 2.0 payload ignoring volatile timestamps."""
+    normalized = _strip_volatile_fields(card)
+    raw = json.dumps(normalized, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def build_standard_card(
+    *,
+    color: str = "blue",
+    host: str = "NAS",
+    task: str = "CMCC Theater",
+    title: str = "系统通知",
+    summary: str = "",
+    needs_action: bool = False,
+    event_id: str = "",
+    occurred_at: str = "",
+) -> dict:
+    """Build a pure-stdlib Feishu Card 2.0 payload with zero private external dependencies."""
+    palette = {
+        "red": ("red", "[紧急告警]"),
+        "orange": ("orange", "[异常提醒]"),
+        "blue": ("blue", "[定时汇报]"),
+        "green": ("green", "[业务通知]"),
+    }
+    template, badge = palette.get(str(color or "blue").lower(), ("blue", "[系统通知]"))
+    full_title = f"{badge} {str(title or '系统通知').strip()}"
+    meta_lines = [
+        f"**来源宿主**：{host}",
+        f"**任务来源**：{task}",
+        f"**是否需要处理**：{'需要关注' if needs_action else '仅作同步'}",
+    ]
+    if event_id:
+        meta_lines.append(f"**事件标识**：`{event_id}`")
+    if occurred_at:
+        meta_lines.append(f"**记录时间**：{occurred_at}")
+    body_md = "\n".join(meta_lines) + "\n\n---\n\n**核心摘要**\n" + str(summary or "(无摘要)").strip()
+    return {
+        "schema": "2.0",
+        "config": {
+            "update_multi": True,
+            "width_mode": "fill",
+            "summary": {"content": full_title},
+        },
+        "header": {
+            "template": template,
+            "title": {"tag": "plain_text", "content": full_title},
+        },
+        "body": {
+            "elements": [
+                {
+                    "tag": "markdown",
+                    "content": body_md,
+                }
+            ]
+        },
+    }
 
 API_BASE = "https://open.feishu.cn/open-apis"
 DEDUP_WINDOW = 3600           # 官方 uuid 去重窗（秒）
@@ -700,7 +804,7 @@ def send_interactive(card: dict, *, text_fallback: str = '', event_key=None, tar
         return failure('invalid_card_schema')
     try:
         incoming = json.loads(_canonical_json(card))
-        _card.validate_budget(incoming)
+        validate_card_budget(incoming)
     except (TypeError, ValueError):
         return failure('invalid_or_oversized_card')
     path = Path(ledger_path) if ledger_path else default_ledger_path()
@@ -713,7 +817,7 @@ def send_interactive(card: dict, *, text_fallback: str = '', event_key=None, tar
         frozen = incoming
         wire = _canonical_json(frozen)
         body_text = str(text_fallback or ((frozen.get('header') or {}).get('title') or {}).get('content') or 'interactive_card')
-        identity = _card.business_fingerprint(frozen)
+        identity = card_business_fingerprint(frozen)
         if entry:
             if entry.get('msg_type','text') != 'interactive':
                 return failure('event_type_conflict',entry)
@@ -721,14 +825,14 @@ def send_interactive(card: dict, *, text_fallback: str = '', event_key=None, tar
                 return failure('event_identity_conflict',entry)
             old = entry.get('content')
             same = entry.get('content_sha') == _sha(wire)
-            if not same and (not isinstance(old,dict) or _card.business_fingerprint(old) != identity):
+            if not same and (not isinstance(old,dict) or card_business_fingerprint(old) != identity):
                 return failure('event_identity_conflict',entry)
             if isinstance(old,dict):
                 frozen = old
                 wire = _canonical_json(old)  # Reuse FIRST timestamp and canonical bytes.
         payload = {'receive_id':chat_id,'msg_type':'interactive','content':wire,'uuid':ev_uuid}
         try:
-            _card.validate_budget(payload)
+            validate_card_budget(payload)
         except (TypeError,ValueError):
             return failure('final_message_payload_too_large',entry)
         def record(fields):

@@ -40,16 +40,14 @@ EMOJI_RE = re.compile(
 )
 
 
-def _find_chromium_executable() -> str | None:
-    cache_root = pathlib.Path.home() / "Library" / "Caches" / "ms-playwright"
-    candidates = [
-        cache_root / "chromium_headless_shell-1228" / "chrome-headless-shell-mac-arm64" / "chrome-headless-shell",
-        cache_root / "chromium_headless_shell-1208" / "chrome-headless-shell-mac-arm64" / "chrome-headless-shell",
-        cache_root / "chromium-1228" / "chrome-mac-arm64" / "Google Chrome for Testing.app" / "Contents" / "MacOS" / "Google Chrome for Testing",
-    ]
-    for path in candidates:
-        if path.is_file():
-            return str(path)
+def _resolve_chromium_executable() -> str | None:
+    """Use explicit PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH if set; otherwise let Playwright resolve via PLAYWRIGHT_BROWSERS_PATH/default."""
+    override = os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH", "").strip()
+    if override:
+        p = pathlib.Path(override).expanduser()
+        if not p.is_file():
+            raise FileNotFoundError(f"PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH does not exist: {p}")
+        return str(p)
     return None
 
 
@@ -87,7 +85,7 @@ def main() -> int:
     page_errors: list[str] = []
     server_5xx: list[str] = []
 
-    exec_path = _find_chromium_executable()
+    exec_path = _resolve_chromium_executable()
     launch_kwargs: dict[str, Any] = {"headless": True}
     if exec_path:
         launch_kwargs["executable_path"] = exec_path

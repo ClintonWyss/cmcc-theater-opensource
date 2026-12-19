@@ -56,10 +56,6 @@ except Exception as _notify_import_err:  # 模块缺失时 fail closed，不回�
     _NOTIFY_IMPORT_ERR = "%s: %s" % (type(_notify_import_err).__name__, _notify_import_err)
 else:
     _NOTIFY_IMPORT_ERR = ""
-try:
-    import feishu_plain_language as fpl  # noqa: E402
-except Exception:  # pragma: no cover - helper is deployed beside this script
-    fpl = None
 
 # Full-health episodes are keyed by anomaly identity, never by a polling clock.
 
@@ -839,16 +835,11 @@ def notify(text: str, attempts: int = 2, deadline: float | None = None,
     key = event_key or _notify_event_key(text)
     existing = ft_notify.receipt_local(key, ledger_path=NOTIFY_LEDGER)
     col, card_title, needs_act = _infer_card_meta(text, explicit_color=color, explicit_title=title, context=context)
-    if fpl is not None:
-        plain_summary = fpl.render_health_guard_message(
-            text, color=col, title=card_title, context=context, event_id=key)
-    else:
-        plain_summary = str(text or "")
+    plain_summary = str(text or "")
     card_obj = None
     if not existing:
         try:
-            import feishu_standard_card as _fsc
-            card_obj = _fsc.build_standard_card(
+            card_obj = ft_notify.build_standard_card(
                 color=col, host="NAS", task="ft_health_guard / CMCC Theater",
                 title=card_title, summary=plain_summary, needs_action=needs_act, event_id=key[:40],
             )
@@ -1338,18 +1329,12 @@ def evaluate_and_notify(
                 nm = _warning_item_name(w, meta_by_name)
                 m = meta_by_name.get(nm) or {}
                 warn_records.append({"item": nm, "line": w, "tier": m.get("tier")})
-            if fpl is not None:
-                msg = fpl.render_health_alert(
-                    warn_records, total_checks=total_checks, collected_at=collected_str,
-                    source_label=source_label,
-                )
-            else:
-                msg = (
-                    f"{prefix}（{len(warns)}/{total_checks} 项 · 仅 P0/持久异常）\n"
-                    f"采集时间：{collected_str} (CST)\n"
-                    f"{body}{extra}\n\n"
-                    f"（{source_label} · 详情见 NAS /tmp/ft_health.json）"
-                )
+            msg = (
+                f"{prefix}（{len(warns)}/{total_checks} 项 · 仅 P0/持久异常）\n"
+                f"采集时间：{collected_str} (CST)\n"
+                f"{body}{extra}\n\n"
+                f"（{source_label} · 详情见 NAS /tmp/ft_health.json）"
+            )
             if _health_delivery(st, "health_delivery", fingerprint, msg, now,
                                 title="家庭影院巡检提醒", color="orange"):
                 st["alerting"] = True

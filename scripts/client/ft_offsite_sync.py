@@ -999,11 +999,17 @@ def notify(text: str, attempts: int = 2) -> bool:
     sha = hashlib.sha256(str(text).encode("utf-8")).hexdigest()[:16]
     key = "direct:%s:%d" % (sha, bucket)
     try:
-        from feishu_personal_alert import render_alert
         occurred = _card_dt.datetime.fromtimestamp(bucket * 900, _card_dt.timezone.utc).isoformat()
-        card, _ = render_alert(text, 'ft_offsite_sync', occurred_at=occurred, event_key=key)
-        if card is None:
-            return True
+        card = ft_notify.build_standard_card(
+            color="orange",
+            host="ControlNode",
+            task="ft_offsite_sync",
+            title="异地加密备份告警",
+            summary=str(text or ""),
+            needs_action=True,
+            event_id=key[:40],
+            occurred_at=occurred,
+        )
     except Exception as exc:
         log("notify render failed: %s" % type(exc).__name__)
         return False

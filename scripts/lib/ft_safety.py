@@ -222,15 +222,40 @@ def serial_api_request(function):
     return wrapped
 
 
+def _cloud_root_dir():
+    from . import ft_env
+
+    raw = str(ft_env.cloud_root() or "/家庭影院").strip()
+    if not raw.startswith("/"):
+        raw = "/" + raw
+    normalized = "/" + raw.strip("/")
+    if normalized == "/" or ".." in normalized.split("/"):
+        raise ValueError("FT_CLOUD_ROOT 必须指向明确的非根目录")
+    return normalized
+
+
+def _cloud_write_root():
+    from . import ft_env
+
+    mount = "/" + str(ft_env.cloud_mount_139() or "/139").strip().strip("/")
+    if mount == "/" or ".." in mount.split("/"):
+        raise ValueError("FT_CLOUD_MOUNT_139 必须指向明确的非根目录")
+    root = _cloud_root_dir()
+    if root == mount or root.startswith(mount + "/"):
+        return root
+    return mount + root
+
+
 def validate_cloud_write_scope(payload, fields):
     """A project helper must not write other cloud roots or local photo mounts."""
     if not isinstance(payload, dict):
         raise ValueError("缺少文件操作参数，拒绝跨项目写入")
+    allowed_root = _cloud_write_root()
     for field in fields:
         value = str(payload.get(field) or "")
         parts = value.split("/")
-        if not (value == "/139/家庭影院" or value.startswith("/139/家庭影院/")) or ".." in parts:
-            raise ValueError("文件写入范围仅限 /139/家庭影院")
+        if not (value == allowed_root or value.startswith(allowed_root + "/")) or ".." in parts:
+            raise ValueError(f"文件写入范围仅限 {allowed_root}")
     leaves = list(payload.get("names") or [])
     if "name" in payload:
         leaves.append(payload["name"])
@@ -257,8 +282,15 @@ def snapshot_status(path, max_age_hours=30, allow_legacy=False):
                 attempt = json.load(f)
             if attempt.get("complete") is not True and float(attempt.get("finished_at") or 0) >= float(meta.get("finished_at") or 0):
                 return False, "最近一次快照失败，禁止依赖旧结果清理", meta
+        from . import ft_env
+
+        expected_root = _cloud_root_dir()
+        mount = "/" + str(ft_env.cloud_mount_139() or "/139").strip().strip("/")
+        accepted_roots = {expected_root}
+        if expected_root.startswith(mount + "/"):
+            accepted_roots.add(expected_root[len(mount):])
         good = (meta.get("complete") is True and not meta.get("errors") and
-                meta.get("root") == "/家庭影院" and
+                meta.get("root") in accepted_roots and
                 meta.get("sha256") == hashlib.sha256(raw).hexdigest() and
                 0 <= age <= max_age_hours)
         return good, "ok" if good else "快照不完整、校验不符或已过期", meta

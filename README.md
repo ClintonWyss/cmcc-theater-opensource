@@ -34,7 +34,7 @@
 ![系统 53 项体检与历史运行记录（Demo 模式预览）](docs/screenshots/health-jobs.png)
 
 ### 4. 系统设置与网址配置
-每个填写框均配有大白话名称与一句话说明；所有密码与密钥默认隐藏保护且永不明文回传；修改配置采用 `0600` 原子替换且支持含 `$` 与中文的复杂密码；点击「生成并检查访问配置」纯 Python 解析 `.env` 渲染 Nginx 模板并自动校验无遗漏占位符。
+每个填写框均配有大白话名称与一句话说明；所有密码与密钥默认隐藏保护且永不明文回传；保存配置保持 `0600` 权限、兼容 Linux 单文件挂载写入与含 `$`/中文的复杂密码；点击「生成并检查访问配置」纯 Python 解析 `.env` 渲染 Nginx 模板并自动校验无遗漏占位符。
 
 ![系统设置与网址配置（Demo 模式预览）](docs/screenshots/config-gateway.png)
 
@@ -46,14 +46,14 @@
 - **官方 CDN 302 直链播放（零家庭宽带上行中转）**：媒体播放器（爆米花 / Infuse / VidHub / Emby 等）通过隔离的只读 WebDAV 目录浏览片库，点击播放时经 HTTP 302 跳转至移动云盘官方 CDN 直连拉流，不经家庭宽带上行中转。
 - **影片库更新同步与防误删自动保护**：由宿主机单点同步发布正式片库，自动校验文件格式、保留既有更新时间，并在检测到影片数量异常骤减时立即触发「自动暂停保护（防误删）」并保留上一次完整可播目录。
 - **公网最小暴露与自动封禁**：看片域名只放行播放路径，挂库域名只允许专用只读账号浏览，并自动识别封禁恶意扫描与密码爆破来源。
-- **多网盘补源与大文件稳定直传**：优先使用移动云盘直存，缺集或冷门资源按需经宿主机走备用网盘分片中转上传，并校验字节数与前段可播性、拦截受限占位短片。
+- **多网盘补源与大文件稳定直传（可选扩展）**：默认仅面向移动云盘 (139) 运行；如用户在 OpenList 中主动挂载了 **115 网盘 (`/115`)** 或 **光鸭云盘 (`guangya`, `/guangya`)**，宿主机可选脚本（`scripts/ft_relay_pipeline.py`、`scripts/ft_offline_waterfall.py`）支持在缺集或冷门资源场景下经备用网盘分片中转回传至 139，并校验字节数与前段可播性、拦截受限占位短片（未挂载备用网盘时相关分支默认不启用，详见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)）。
 - **系统 53 项体检与无私钥加密备份**：服务器不保存外部通知密钥，体检结果与提醒只落盘到本地；备份脚本在内存中仅用 `age` 公钥加密配置和核心数据库，避免私钥或明文落盘。
 
 ### 原生网页控制中心 (`ft-web`)
 - **查看状态零云盘消耗**：打开或刷新控制中心只读本地状态快照与轻量本地探针，绝不触发上游云盘 API 请求。
 - **结果状态清晰易懂**：自动把底层运行结果映射为 `执行成功 (0)` / `运行出错 (1)` / `查出待处理项 (2)` / `系统正忙，稍后再试 (75)` / `当前为只读保护模式 (78)` / `运行超时已取消 (124)` 六类明确状态，技术详情收入折叠区。
-- **诚实边界 + 防并发锁继承**：容器内保留的每个按钮均在默认 `docker-compose.yml` 下真实可用；写操作经 `shell=False` 白名单数组调用并向子进程注入 `FT_WRITER_OWNER` 继承 `_fill/writer.lock` 避免自锁死；宿主机专属动作明确标注边界并在 API 侧 fail-closed 返回 `rc=78`。
-- **签名防篡改登录与爆破限速**：除 `/api/health` 与认证路由外，全部接口强制校验 **HMAC-SHA256 签名防篡改的 `HttpOnly`、`SameSite=Lax` 会话 Cookie**（载荷为 Base64url 编码，防篡改而非加密，外网请务必前置 HTTPS）；支持 UTF-8 / 中文与 `$` 密码，登录接口内置滑动窗口失败限速（超限返回 `HTTP 429` + `Retry-After`）；正式模式下未设置 `FT_WEB_ADMIN_PASSWORD` 时自动 fail-closed 锁死登录与写操作。
+- **明确容器边界 + 防并发锁继承**：容器内保留的每个操作按钮均在默认 `docker-compose.yml` 下真实可用；后台命令以 `shell=False` 白名单数组执行，并通过 `FT_WRITER_OWNER` 继承 `_fill/writer.lock` 避免嵌套自锁；宿主机专属操作明确标注 CLI 用法，接口层统一返回 `rc=78` 防止误触发。
+- **签名防篡改登录与爆破限速**：除 `/api/health` 与认证路由外，全部接口强制校验 **HMAC-SHA256 签名防篡改的 `HttpOnly`、`SameSite=Lax` 会话 Cookie**（载荷为 Base64url 编码，防篡改而非加密，外网请务必前置 HTTPS）；支持 UTF-8 / 中文与 `$` 密码，登录接口内置滑动窗口失败限速（超限返回 `HTTP 429` + `Retry-After`）；正式模式下未设置 `FT_WEB_ADMIN_PASSWORD` 时默认禁止登录与写操作。
 
 ---
 
@@ -71,7 +71,7 @@ openssl rand -hex 32
 打开 `.env` 按需填好基础信息：
 - 看片与挂库网址：`FT_HOST_LAN_IP`（单机仅本机访问保留 `127.0.0.1`，需局域网访问填服务器 LAN IP）、`FT_MV_DOMAIN`、`FT_DAV_DOMAIN`、`FT_PUBLIC_PORT`、`FT_WEBDAV_READONLY_USER`
 - 网页控制中心：`FT_WEB_PORT`（默认 `8080`）、`FT_WEB_ADMIN_USER`（默认 `admin`）
-- **管理后台登录密码**：`FT_WEB_ADMIN_PASSWORD`（**正式使用务必设置强密码**，留空会在 Live 模式 fail-closed 禁止登录与写操作）
+- **管理后台登录密码**：`FT_WEB_ADMIN_PASSWORD`（**正式使用务必设置强密码**，留空会在 Live 模式默认禁止登录与写操作）
 - **登录凭证签名密钥**：`FT_WEB_SESSION_SECRET`（建议 32 位以上随机字符串）
 - 搜源插件：`FT_PANSOU_PLUGINS` 默认留空，按个人需要自行配置
 
@@ -100,7 +100,7 @@ docker compose -f docker/docker-compose.playback-pilot.yml --env-file .env up -d
 ### 第 3 步：配置宿主机凭据与 Cron 编排
 容器启动仅提供核心服务与网页控制中心；全自动追更、53 项体检、STRM 双缓冲发布与加密备份需在宿主机完成 `.admin_pw` / `.openlist_token` 等本地凭据初始化并安装 `configs/cron/crontab.example`，详见 [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)。
 
-> **严格只读观测模式（可选加固）**：默认 `docker/docker-compose.yml` 为 `ft-web` 挂载了 `../_fill:/app/_fill:rw` 与 `../.env:/app/.env:rw`（受 `FT_WEB_ADMIN_PASSWORD` 门禁保护），以便在网页端完成配置保存、Nginx 规则生成与连通性检测。如需物理只读观测，将两行末尾 `:rw` 改为 `:ro` 重启 `ft-web` 即可（所有写操作将返回 `rc=78`）。
+> **严格只读观测模式（可选加固）**：默认 `docker/docker-compose.yml` 为 `ft-web` 挂载了 `../_fill:/app/_fill:rw` 与 `../.env:/app/.env:rw`（受 `FT_WEB_ADMIN_PASSWORD` 密码认证保护，且兼容 Linux 单文件 bind-mount 写入），以便在网页端完成配置保存、Nginx 规则生成与连通性检测。如需物理只读观测，将两行末尾 `:rw` 改为 `:ro` 重启 `ft-web` 即可（所有写操作将返回 `rc=78`）。
 
 ---
 
@@ -142,7 +142,7 @@ FT_WEB_DEMO_MODE=true FT_WEB_PORT=8080 \
 ├── .gitignore                         # 严格忽略密钥、运行态、影片索引、数据库与日志
 ├── LICENSE                            # MIT License
 ├── THIRD_PARTY_NOTICES.md             # 第三方独立上游容器镜像与许可证边界说明
-├── FEATURE_MAP.md                     # 用户视角功能地图、接口契约与一键验收手册
+├── FEATURE_MAP.md                     # 功能地图、接口说明与自检手册
 ├── docker/
 │   ├── docker-compose.yml             # 核心服务栈 + ft-web 控制中心 (+ 可选 edge 反代)
 │   ├── docker-compose.playback-pilot.yml  # 独立测试播放通道侧车
@@ -164,15 +164,17 @@ FT_WEB_DEMO_MODE=true FT_WEB_PORT=8080 \
 │   ├── lib/                           # 公共工具库（统一配置读取、防冲突锁继承与安全校验）
 │   ├── checks/                        # 系统 53 项模块化体检
 │   ├── client/                        # 控制端辅助 CLI、提醒转发与离线监控
-│   ├── git-hooks/                     # 提交前语法、密钥防泄露与契约单测钩子
-│   ├── ft_contract_lint.py            # 脱敏/私有路径/SyntaxWarning/零 Emoji 静态门禁
-│   ├── ft_verify.py                   # 一键 7 阶段确定性验收 CLI（含 live_mode_smoke 与 --with-e2e）
+│   ├── git-hooks/                     # 提交前语法、密钥防泄露与基础单测钩子
+│   ├── ft_contract_lint.py            # 语法、私有路径、密钥、断链导入与零 Emoji 静态检查
+│   ├── ft_verify.py                   # 一键 7 阶段全链路自检脚本（含 live_mode_smoke 与 --with-e2e）
 │   └── ft_*.py / casx_*.py            # 片库同步、防误删守卫、追更补源、字幕海报与加密备份脚本
 ├── tests/
-│   ├── test_core_invariants.py        # 脱敏核心不变量与静态门禁红灯拦截回归测试
-│   ├── test_opensource_contract.py    # 开源契约、零密钥泄露与零 Emoji 回归测试
-│   ├── test_web_console.py            # 网页登录、只读保护门禁、密码隐藏与受控操作测试
-│   └── test_live_mode_hardening.py    # Live 模式锁继承、UTF-8/$ 密码、429 限速与诚实边界回归测试
+│   ├── test_core_invariants.py        # 核心安全不变量与静态检查回归测试
+│   ├── test_opensource_contract.py    # 开源基线、零密钥泄露与零 Emoji 回归测试
+│   ├── test_web_console.py            # 网页登录、只读保护、密码隐藏与受控操作测试
+│   ├── test_live_mode_hardening.py    # Live 模式锁继承、UTF-8/$ 密码、429 限速与边界回归测试
+│   ├── test_v111_polish.py            # 上游版本核验、53 项体检对齐与 Nginx 注入校验测试
+│   └── test_v112_real_bugs.py         # 单文件挂载 .env 写入、独立导入与 FT_CLOUD_ROOT 写域测试
 └── docs/
     ├── ARCHITECTURE.md                # 端到端系统架构与安全边界说明
     ├── DEPLOYMENT.md                  # 详细部署、反向代理、宿主机 Cron 与灾备恢复手册
@@ -185,10 +187,10 @@ FT_WEB_DEMO_MODE=true FT_WEB_PORT=8080 \
 ## 测试与安全验收
 
 ```bash
-# 推荐：一键运行全链路 7 阶段验收（静态门禁、Shell 语法、全部单测、前端构建、Demo API 冒烟、Live 模式 Stub 冒烟 + Playwright E2E）
+# 推荐：一键运行全链路 7 阶段自检（静态检查、Shell 语法、全部单测、前端构建、Demo API 冒烟、Live 模式 Stub 冒烟 + Playwright E2E）
 .venv/bin/python -B scripts/ft_verify.py --with-e2e
 
-# 仅运行全部单元测试（开源契约、核心不变量、Web 控制中心、Live 模式硬化回归）
+# 仅运行全部单元测试
 .venv/bin/python -B -m unittest discover -s tests -v
 
 # 手动运行提交前安全检查钩子

@@ -186,12 +186,111 @@ jobs:
           [ "${ov_code}" = "401" ]
           echo "Assertion 3 passed: unauthenticated /api/overview rejected with 401."
 
+      - name: Verify LIVE single-file bind-mount .env save (non-root & kernel EBUSY)
+        run: |
+          TMP_BIND=$(mktemp -d /tmp/ft-web-bindmount.XXXXXX)
+          cleanup_bind() {
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
+              echo "=== ft-web-bindmount logs ==="
+              docker logs ft-web-bindmount 2>&1 || true
+              echo "=== ft-web-bindmount-ebusy logs ==="
+              docker logs ft-web-bindmount-ebusy 2>&1 || true
+            fi
+            docker rm -f ft-web-bindmount ft-web-bindmount-ebusy >/dev/null 2>&1 || true
+            rm -rf "$TMP_BIND"
+          }
+          trap cleanup_bind EXIT
+
+          mkdir -p "$TMP_BIND/_fill"
+          chmod 0777 "$TMP_BIND/_fill"
+          cat > "$TMP_BIND/.env" << 'EOF'
+          FT_MV_DOMAIN=mv.example.com
+          FT_DAV_DOMAIN=dav.example.com
+          FT_PUBLIC_PORT=8443
+          FT_WEBDAV_READONLY_USER=media_reader
+          EOF
+          chmod 0666 "$TMP_BIND/.env"
+
+          wait_live() {
+            local port="$1"
+            for _ in $(seq 1 30); do
+              if curl -fsS "http://127.0.0.1:${port}/api/health" | grep -q '"mode":"live"'; then
+                return 0
+              fi
+              sleep 1
+            done
+            echo "Live container on port ${port} did not become ready within 30s" >&2
+            return 1
+          }
+
+          # Case A: Default non-root container (USER 1000:1000) with root-owned /app and single-file -v .env:/app/.env:rw
+          docker run -d \
+            --name ft-web-bindmount \
+            -p 18081:8080 \
+            -v "$TMP_BIND/.env:/app/.env:rw" \
+            -v "$TMP_BIND/_fill:/app/_fill:rw" \
+            -e FT_WEB_DEMO_MODE=false \
+            -e FT_WEB_ADMIN_USER=admin \
+            -e 'FT_WEB_ADMIN_PASSWORD=BindMount$Pass2026' \
+            -e 'FT_WEB_SESSION_SECRET=ci-bindmount-hmac-secret-2026-test' \
+            ft-web-ci
+          wait_live 18081
+
+          login_code=$(curl -sS -c "$TMP_BIND/cookies-a.txt" -o "$TMP_BIND/login-a.json" -w "%{http_code}" \
+            -H 'Content-Type: application/json' \
+            -d '{"username":"admin","password":"BindMount$Pass2026"}' \
+            http://127.0.0.1:18081/api/auth/login)
+          echo "[BindMount Non-Root] POST /api/auth/login -> HTTP ${login_code}"
+          [ "${login_code}" = "200" ]
+
+          put_code=$(curl -sS -X PUT -b "$TMP_BIND/cookies-a.txt" -o "$TMP_BIND/put-a.json" -w "%{http_code}" \
+            -H 'Content-Type: application/json' \
+            -d '{"updates":{"FT_MV_DOMAIN":"mv-bindmount-nonroot.example.com"}}' \
+            http://127.0.0.1:18081/api/config)
+          echo "[BindMount Non-Root] PUT /api/config -> HTTP ${put_code}: $(cat "$TMP_BIND/put-a.json")"
+          [ "${put_code}" = "200" ]
+          grep -q '^FT_MV_DOMAIN=mv-bindmount-nonroot\.example\.com$' "$TMP_BIND/.env"
+          echo "Assertion 4 passed: default non-root container saved single-file bind-mounted .env (HTTP 200)."
+
+          # Case B: Root user container so mkstemp(/app) succeeds and os.replace hits real Linux kernel EBUSY on bind mount
+          docker run -d \
+            --user 0:0 \
+            --name ft-web-bindmount-ebusy \
+            -p 18082:8080 \
+            -v "$TMP_BIND/.env:/app/.env:rw" \
+            -v "$TMP_BIND/_fill:/app/_fill:rw" \
+            -e FT_WEB_DEMO_MODE=false \
+            -e FT_WEB_ADMIN_USER=admin \
+            -e 'FT_WEB_ADMIN_PASSWORD=BindMount$Pass2026' \
+            -e 'FT_WEB_SESSION_SECRET=ci-bindmount-hmac-secret-2026-test' \
+            ft-web-ci
+          wait_live 18082
+
+          login_code_b=$(curl -sS -c "$TMP_BIND/cookies-b.txt" -o "$TMP_BIND/login-b.json" -w "%{http_code}" \
+            -H 'Content-Type: application/json' \
+            -d '{"username":"admin","password":"BindMount$Pass2026"}' \
+            http://127.0.0.1:18082/api/auth/login)
+          echo "[BindMount Kernel EBUSY] POST /api/auth/login -> HTTP ${login_code_b}"
+          [ "${login_code_b}" = "200" ]
+
+          put_code_b=$(curl -sS -X PUT -b "$TMP_BIND/cookies-b.txt" -o "$TMP_BIND/put-b.json" -w "%{http_code}" \
+            -H 'Content-Type: application/json' \
+            -d '{"updates":{"FT_MV_DOMAIN":"mv-bindmount-ebusy.example.com"}}' \
+            http://127.0.0.1:18082/api/config)
+          echo "[BindMount Kernel EBUSY] PUT /api/config -> HTTP ${put_code_b}: $(cat "$TMP_BIND/put-b.json")"
+          [ "${put_code_b}" = "200" ]
+          grep -q '^FT_MV_DOMAIN=mv-bindmount-ebusy\.example\.com$' "$TMP_BIND/.env"
+          leftovers=$(docker exec ft-web-bindmount-ebusy sh -c 'ls -A /app/.env.tmp.* 2>/dev/null | wc -l' | tr -d ' ')
+          [ "${leftovers}" = "0" ]
+          echo "Assertion 5 passed: kernel EBUSY fallback updated host .env (HTTP 200) with 0 temp leftovers."
+
       - name: Dump container logs and clean up
         if: always()
         run: |
           echo "=== Container status ==="
-          docker ps -a --filter name=ft-web-smoke || true
+          docker ps -a --filter name=ft-web- || true
           echo "=== Container logs ==="
           docker logs ft-web-smoke || true
-          docker rm -f ft-web-smoke || true
+          docker rm -f ft-web-smoke ft-web-bindmount ft-web-bindmount-ebusy || true
           docker rmi ft-web-ci || true

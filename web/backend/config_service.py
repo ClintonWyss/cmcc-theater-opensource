@@ -8,6 +8,9 @@ Security guarantees:
 """
 from __future__ import annotations
 
+import errno
+import fcntl
+import hashlib
 import ipaddress
 import os
 import re
@@ -637,6 +640,63 @@ def get_grouped_config(demo_mode: bool = False) -> dict[str, Any]:
     }
 
 
+def _env_write_lock_path(env_path: Path) -> Path:
+    candidates = [
+        Path(ft_env.state_dir()) / ".env.write.lock",
+        Path(tempfile.gettempdir())
+        / f"ft-env-write-{hashlib.sha256(str(env_path.resolve()).encode('utf-8')).hexdigest()[:12]}.lock",
+    ]
+    for candidate in candidates:
+        try:
+            candidate.parent.mkdir(parents=True, exist_ok=True)
+            with open(candidate, "a+", encoding="utf-8"):
+                pass
+            return candidate
+        except OSError:
+            continue
+    return candidates[-1]
+
+
+def _write_env_inplace(env_path: Path, payload_text: str) -> None:
+    """Locked in-place write fallback for Linux single-file bind mounts (EBUSY / unwritable parent dir)."""
+    lock_path = _env_write_lock_path(env_path)
+    raw_bytes = payload_text.encode("utf-8")
+    with open(lock_path, "a+", encoding="utf-8") as lock_fh:
+        fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+        try:
+            try:
+                fd = os.open(str(env_path), os.O_WRONLY)
+            except OSError as exc:
+                if exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
+                    raise PermissionError(
+                        "当前处于安全只读模式，无法写入配置文件。请按说明挂载可读写权限的 .env 文件后重试。"
+                    ) from exc
+                raise
+            try:
+                try:
+                    os.fchmod(fd, 0o600)
+                except OSError:
+                    # Single-file bind mounts owned by another host UID may allow writes while rejecting fchmod.
+                    pass
+                os.ftruncate(fd, 0)
+                os.lseek(fd, 0, os.SEEK_SET)
+                view = memoryview(raw_bytes)
+                written = 0
+                while written < len(raw_bytes):
+                    n = os.write(fd, view[written:])
+                    if n <= 0:
+                        raise OSError(errno.EIO, "Short write while updating .env")
+                    written += n
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        finally:
+            try:
+                fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+
+
 def update_config(updates: dict[str, str], demo_mode: bool = False) -> dict[str, Any]:
     schema = _parse_env_example()
     allowed_keys = set(schema.keys())
@@ -703,20 +763,47 @@ def update_config(updates: dict[str, str], demo_mode: bool = False) -> dict[str,
         if k not in seen:
             lines_out.append(_format_env_assignment(k, merged[k]))
 
+    payload_text = "\n".join(lines_out) + "\n"
+    tmp: str | None = None
     try:
         env_path.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(prefix=".env.tmp.", dir=str(env_path.parent))
     except OSError as exc:
+        # Docker single-file bind mount: /app is root-owned (EACCES/EROFS),
+        # while /app/.env itself may be mounted read-write.
+        if env_path.is_file():
+            _write_env_inplace(env_path, payload_text)
+            return {
+                "updated": changed_keys,
+                "gateway_render_recommended": gateway_touched,
+                "mode": "live",
+            }
         raise PermissionError(
             "当前处于安全只读模式，无法写入配置文件。请按说明挂载可读写权限的 .env 文件后重试。"
         ) from exc
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             os.fchmod(fh.fileno(), 0o600)
-            fh.write("\n".join(lines_out) + "\n")
-        os.replace(tmp, env_path)
+            fh.write(payload_text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        try:
+            os.replace(tmp, env_path)
+        except OSError as exc:
+            if exc.errno in (errno.EBUSY, errno.EXDEV) and env_path.is_file():
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+                _write_env_inplace(env_path, payload_text)
+            elif exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
+                raise PermissionError(
+                    "当前处于安全只读模式，无法写入配置文件。请按说明挂载可读写权限的 .env 文件后重试。"
+                ) from exc
+            else:
+                raise
     finally:
-        if os.path.exists(tmp):
+        if tmp and os.path.exists(tmp):
             try:
                 os.unlink(tmp)
             except OSError:

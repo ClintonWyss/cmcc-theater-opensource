@@ -5,6 +5,7 @@ compiled React+Vite frontend bundle from web/dist/.
 """
 from __future__ import annotations
 
+import errno
 import os
 import sys
 from pathlib import Path
@@ -178,6 +179,16 @@ def api_put_config(payload: ConfigUpdateRequest, session: dict[str, Any] = Depen
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except OSError as exc:
+        if exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
+            raise HTTPException(
+                status_code=403,
+                detail="当前处于安全只读模式，无法写入配置文件。请按说明挂载可读写权限的 .env 文件后重试。",
+            ) from exc
+        raise HTTPException(
+            status_code=500,
+            detail=f"写入配置文件失败（系统错误 {exc.errno or 'IO'}），请检查磁盘空间与挂载状态。",
+        ) from exc
 
 
 @app.post("/api/actions/healthcheck")
