@@ -39,7 +39,7 @@ READONLY_GUIDE = (
 )
 
 ACTION_LABELS: dict[str, str] = {
-    "healthcheck": "系统 55 项体检与连通检测",
+    "healthcheck": "系统 53 项体检与连通检测",
     "vod:search": "搜索影片资源",
     "vod:enqueue": "加入追更与同步队列",
     "vod:delete": "删除影片安全检查",
@@ -225,7 +225,7 @@ def _run_container_live_probe() -> dict[str, Any]:
     rc = 0 if all_ok else 2
     header = f"容器在线连通性检测完成：{ok_cnt}/{len(targets)} 项服务可达。"
     if not alert_exists:
-        lines.append("提示：未发现宿主机 55 项完整体检快照（_fill/nas_alert_state.json），请在宿主机执行 python3 scripts/ft_healthcheck.py。")
+        lines.append("提示：未发现宿主机 53 项完整体检快照（_fill/nas_alert_state.json），请在宿主机执行 python3 scripts/ft_healthcheck.py。")
     return _attach_action_meta(
         {
             "rc": rc,
@@ -246,12 +246,12 @@ def run_healthcheck(demo_mode: bool = False) -> dict[str, Any]:
                 "rc": 2,
                 "exit_meta": describe_exit_code(2),
                 "duration_sec": 1.42,
-                "stdout": "系统 55 项体检已完成：52 项正常，3 项有提醒待留意（当前无影响看片的故障）。",
+                "stdout": "系统 53 项体检已完成：50 项正常，3 项有提醒待留意（当前无影响看片的故障）。",
                 "stderr": "",
             },
             "healthcheck",
         )
-    # Full 55-item healthcheck requires host data/app.db; inside default container without
+    # Full 53-item healthcheck requires host data/app.db; inside default container without
     # data/ mount, run real HTTP service probes across ft-net instead of crashing on SQLite.
     db_file = Path(ft_env.data_dir()) / "app.db"
     if not db_file.is_file():

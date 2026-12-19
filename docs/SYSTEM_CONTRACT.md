@@ -88,7 +88,7 @@ All scheduled jobs and Web API wrappers **MUST** interpret exit codes consistent
 
 ### 4.2 Health Checks, Probes & Alerting
 - `python3 scripts/ft_healthcheck.py [--json [output_path]]`
-  - Read-only 55-item modular health check (`scripts/checks/{core,library,ops,platform}_checks.py`: 22 core + 9 library + 6 ops + 18 platform).
+  - Read-only 53-item modular health check (`scripts/checks/{core,library,ops,platform}_checks.py`: 20 core + 9 library + 6 ops + 18 platform; emits 5-module `source_sha256`).
 - `python3 scripts/ft_p0_probe.py [--dry-run]`
   - Bounded 5-minute P0 liveness probe: CASX `/api/health`, `ft-webdav` `/ping` + `/dav/` auth gate + PROPFIND/Range GET, IPv6 TLS (`mv` + `dav`), and real STRM `302 -> 139 CDN` 64 KiB Range 206 verification (with restricted-clip SHA-256 detection).
 - `python3 scripts/ft_nas_alert.py [--from-cache]`
@@ -151,7 +151,7 @@ Phase-2 Web Management Console should treat `_fill/` and `data/` files as **read
 | `data/app.db` | SQLite (RO for Web) | `cloud-auto-save-x` | Tasks, drive accounts, transfer history, playback records |
 | `data/dl302.db` | SQLite (RO for Web) | `cloud-auto-save-x` | 302 link cache & STRM metadata |
 | `_fill/jobs.db` | SQLite | `ft_job.py` | Cron execution ledger, durations, failure rates, `err_tail` |
-| `_fill/nas_alert_state.json` | JSON | `ft_nas_alert.py` | Latest 55-item healthcheck status & P0/P1/P2 summary |
+| `_fill/nas_alert_state.json` | JSON | `ft_nas_alert.py` | Latest 53-item healthcheck status & P0/P1/P2 summary |
 | `_fill/personal_feishu_outbox.json` | JSON | `lib/ft_personal_outbox.py` | Pending/acked alert events queue |
 | `_fill/p0_probe_state.json` | JSON | `ft_p0_probe.py` | 5-min P0 availability & 302 CDN latency/status |
 | `_fill/strm_publish_state.json` | JSON | `ft_strm_publish.py` | Published STRM counts, `publish_status`, `struct_signature`, arrival signals |
@@ -176,7 +176,7 @@ Implemented in `web/backend/main.py` (single-port FastAPI serving built React SP
 2. **Zero-139-API Telemetry Endpoints** (local `_fill/*` & `jobs.db?mode=ro` read-only):
    - `GET /api/overview`: Probe/snapshot-derived topology nodes (`unknown` when no live telemetry exists; never hardcoded `ok`), STRM circuit-breaker banner (`strm_publish_paused.json`), P0 probe state, 139 API budget series, 24h job trend, content audit coverage, encrypted backup status, and local outbox.
    - `GET /api/media`: Media lifecycle wall (`task_lifecycle.json` + `relay_ledger.json` + `content_audit.json`), dynamic `available_statuses` (zero ghost tabs), relay queue, and read-only `/pilot/` status.
-   - `GET /api/health-jobs`: 55-item modular health matrix (`nas_alert_state.json`) and execution ledger (`jobs.db`) with unified 6-code exit semantics (`0/1/2/75/78/124`) and sanitized `err_tail`.
+   - `GET /api/health-jobs`: 53-item modular health matrix (`nas_alert_state.json`) and execution ledger (`jobs.db`) with unified 6-code exit semantics (`0/1/2/75/78/124`) and sanitized `err_tail`.
 3. **Masked Configuration & Pure-Python Nginx Gateway Validation**:
    - `GET /api/config` & `PUT /api/config`: Strictly allowlisted against `.env.example`; secret fields are never returned in plaintext (`••••••••` + 4-char hint only); LIVE updates use atomic `0600` temp-file replacement with `$`/whitespace-safe quoting.
    - `POST /api/actions/render-nginx`: Runs `configs/nginx/render-nginx.sh` (`shell=False`, pure-Python `.env` parser — never shell-sources `.env`) and verifies zero unresolved `${FT_*}` placeholders.

@@ -8,6 +8,7 @@ Security guarantees:
 """
 from __future__ import annotations
 
+import ipaddress
 import os
 import re
 import sys
@@ -372,6 +373,85 @@ GROUP_MAP: list[tuple[str, str, str, list[str]]] = [
 ]
 
 MASK_PLACEHOLDER = "••••••••"
+MIN_SESSION_SECRET_BYTES = 16
+
+_HOSTNAME_RE = re.compile(
+    r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$"
+)
+_DAV_USER_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+_B64_PREFIX_RE = re.compile(r"^[A-Za-z0-9+/=]{0,128}$")
+_PORT_KEYS = frozenset({
+    "FT_PUBLIC_PORT",
+    "FT_PLAYBACK_PILOT_PORT",
+    "FT_WEB_PORT",
+    "FT_CASX_PORT",
+    "FT_OPENLIST_PORT",
+    "FT_WEBDAV_PORT",
+    "FT_PANSOU_PORT",
+    "FT_PROXY_ADMIN_PORT",
+    "FT_NAS_SSH_PORT",
+})
+_DOMAIN_KEYS = frozenset({"FT_MV_DOMAIN", "FT_DAV_DOMAIN"})
+_IP_ONLY_KEYS = frozenset({"FT_HOST_LAN_IP", "FT_DNS_PRIMARY", "FT_DNS_SECONDARY"})
+_FORBIDDEN_TEMPLATE_CHARS = (";", "{", "}", "`", "$")
+
+
+def validate_config_value(key: str, value: str) -> None:
+    """Enforce strict allowlists on Nginx template & structured fields to prevent config injection."""
+    if not isinstance(value, str):
+        raise ValueError(f"配置项 {key} 的内容格式不正确")
+    if "\n" in value or "\r" in value or "\x00" in value:
+        raise ValueError(f"配置项 {key} 不能包含换行或特殊控制字符")
+
+    trimmed = value.strip()
+    if key == "FT_WEB_SESSION_SECRET":
+        if trimmed and trimmed != MASK_PLACEHOLDER and len(trimmed.encode("utf-8")) < MIN_SESSION_SECRET_BYTES:
+            raise ValueError(f"FT_WEB_SESSION_SECRET 长度不能少于 {MIN_SESSION_SECRET_BYTES} 字节（建议 32 位以上随机字符）")
+        return
+
+    if key in _DOMAIN_KEYS:
+        if not trimmed or len(trimmed) > 253 or not _HOSTNAME_RE.fullmatch(trimmed):
+            raise ValueError(f"配置项 {key} 必须是合法域名（仅允许字母、数字、连字符与点号）")
+        return
+
+    if key in _PORT_KEYS:
+        if not trimmed.isdigit() or not (1 <= int(trimmed) <= 65535):
+            raise ValueError(f"配置项 {key} 必须是 1 到 65535 之间的整数端口")
+        return
+
+    if key == "FT_PUBLIC_SCHEME":
+        if trimmed not in ("http", "https"):
+            raise ValueError("配置项 FT_PUBLIC_SCHEME 仅允许填写 http 或 https")
+        return
+
+    if key == "FT_TRUSTED_PROXY_IP":
+        if trimmed:
+            try:
+                ipaddress.ip_network(trimmed, strict=False)
+            except ValueError as exc:
+                raise ValueError("配置项 FT_TRUSTED_PROXY_IP 必须是合法 IP 或 CIDR 网段") from exc
+        return
+
+    if key in _IP_ONLY_KEYS:
+        if trimmed:
+            try:
+                ipaddress.ip_address(trimmed)
+            except ValueError as exc:
+                raise ValueError(f"配置项 {key} 必须是合法 IPv4 或 IPv6 地址") from exc
+        return
+
+    if key == "FT_WEBDAV_READONLY_USER":
+        if not _DAV_USER_RE.fullmatch(trimmed):
+            raise ValueError("配置项 FT_WEBDAV_READONLY_USER 仅允许 1-64 位字母、数字、点号、下划线或连字符")
+        return
+
+    if key == "FT_WEBDAV_USER_B64_PREFIX":
+        if trimmed and trimmed != MASK_PLACEHOLDER and not _B64_PREFIX_RE.fullmatch(trimmed):
+            raise ValueError("配置项 FT_WEBDAV_USER_B64_PREFIX 仅允许标准 Base64 字符")
+        return
+
+    if not is_secret_key(key) and any(ch in value for ch in _FORBIDDEN_TEMPLATE_CHARS):
+        raise ValueError(f"配置项 {key} 包含不允许的特殊符号（禁止分号、花括号、反引号或美元符）")
 
 
 def is_secret_key(key: str) -> bool:
@@ -572,10 +652,7 @@ def update_config(updates: dict[str, str], demo_mode: bool = False) -> dict[str,
     }
 
     for k, v in updates.items():
-        if not isinstance(v, str):
-            raise ValueError(f"配置项 {k} 的内容格式不正确")
-        if "\n" in v or "\r" in v or "\x00" in v:
-            raise ValueError(f"配置项 {k} 不能包含换行或特殊控制字符")
+        validate_config_value(k, v)
 
     if demo_mode:
         for k, v in updates.items():

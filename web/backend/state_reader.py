@@ -18,6 +18,7 @@ SCRIPTS_DIR = REPO_ROOT / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
+from checks import HEALTH_CHECK_DOMAINS  # noqa: E402
 from lib import ft_env  # noqa: E402
 from web.backend.demo_provider import JOB_DISPLAY_NAMES  # noqa: E402
 from web.backend.exit_codes import describe_exit_code, sanitize_text  # noqa: E402
@@ -46,6 +47,9 @@ def _file_mtime(name: str) -> float | None:
 
 
 def _classify_check_domain(item_name: str, index: int) -> str:
+    exact = HEALTH_CHECK_DOMAINS.get(item_name)
+    if exact:
+        return exact
     n = item_name.lower()
     if any(k in n for k in ("容器", "casx", "db", "strm", "磁盘", "备份", "锁", "执行", "快照", "健康")):
         return "core"

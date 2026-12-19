@@ -21,6 +21,22 @@ from lib.ft_safety import load_policy
 from checks import CountedVerdict
 
 
+def _tail_matching_line(path, needle):
+    """Return the last line in `path` containing `needle` without invoking a shell."""
+    if not path or not os.path.isfile(path):
+        return ""
+    last = ""
+    try:
+        with open(path, "rb") as fh:
+            for raw in fh:
+                line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
+                if needle in line:
+                    last = line
+    except OSError:
+        return ""
+    return last.strip()
+
+
 def run_core_checks(ctx):
     add = ctx.add
     sh = ctx.sh
@@ -36,7 +52,7 @@ def run_core_checks(ctx):
         n = int(err.splitlines()[-1]) if err.strip() else 0
     except Exception:
         n = -1
-    tail = sh(["bash", "-c", "grep -a 'STRM 状态' %s/maintain.log | tail -1" % PROJ]).strip()
+    tail = _tail_matching_line(os.path.join(PROJ, "maintain.log"), "STRM 状态")
     ok_status = ("completed" in tail) or ("success" in tail)
     add(
         "ok" if (n == 0 and ok_status) else "warn",
@@ -216,11 +232,11 @@ def run_core_checks(ctx):
     add(lvl, "孤儿 STRM", orphan)
 
     # 4 占位
-    plog = PROJ + "/placeholder.log"
-    last = sh(["bash", "-c", "grep -a 'placeholder replay' %s | tail -1" % plog]).strip() if os.path.exists(plog) else ""
+    plog = os.path.join(PROJ, "placeholder.log")
+    last = _tail_matching_line(plog, "placeholder replay")
     if last and "failed=0" not in last:
-        sh(["python3", PROJ + "/scripts/ft_placeholder_replay.py"], t=60)
-        last = sh(["bash", "-c", "grep -a 'placeholder replay' %s | tail -1" % plog]).strip()
+        sh(["python3", os.path.join(PROJ, "scripts", "ft_placeholder_replay.py")], t=60)
+        last = _tail_matching_line(plog, "placeholder replay")
     lvl = "ok" if "failed=0" in last else "warn"
     add(lvl, "占位 STRM 重放", last[-80:] or "(无日志)")
 

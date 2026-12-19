@@ -5,11 +5,11 @@
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI-009688.svg)](web/backend/)
 [![React + TypeScript](https://img.shields.io/badge/Console-React%20%2B%20TS-18181B.svg)](web/frontend/)
 
-一套面向个人私有媒体库的 **移动云盘 (139) + 片库整理引擎 + 多网盘挂载 + 找片搜索 + 原生网页控制中心 (`ft-web`)** 自动化家庭影院编排系统。核心采用 **播放器只读挂库 + 官方 CDN 302 直链播放（零家庭宽带上行中转）+ 影片库更新防误删保护 + 系统 55 项体检 + 无私钥加密备份** 架构；所有监控看板仅读本地状态快照与轻量探针，绝不额外消耗云盘调用额度，写操作统一遵守 [`docs/SYSTEM_CONTRACT.md`](docs/SYSTEM_CONTRACT.md) 单任务防冲突与 6 码统一退出规范。
+一套面向个人私有媒体库的 **移动云盘 (139) + 片库整理引擎 + 多网盘挂载 + 找片搜索 + 原生网页控制中心 (`ft-web`)** 自动化家庭影院编排系统。核心采用 **播放器只读挂库 + 官方 CDN 302 直链播放（零家庭宽带上行中转）+ 影片库更新防误删保护 + 系统 53 项体检 + 无私钥加密备份** 架构；所有监控看板仅读本地状态快照与轻量探针，绝不额外消耗云盘调用额度，写操作统一遵守 [`docs/SYSTEM_CONTRACT.md`](docs/SYSTEM_CONTRACT.md) 单任务防冲突与 6 码统一退出规范。
 
 > **架构前提与部署边界（请先阅读）**
 > 1. **单机 Linux / NAS 部署**：默认设计面向单台 Linux 主机或 NAS（Docker Engine + Docker Compose v2 + 宿主机 Python 3.10+ Cron）。
-> 2. **核心整理引擎为第三方闭源镜像**：`cloud-auto-save-x` 固定拉取实测可用的 `ozoo0/cloud-auto-save-x:v1.0.9` 镜像；本仓库仅包含编排脚本、防误删护栏、网关安全模板、加密备份与原生网页控制中心，不含闭源镜像源码。
+> 2. **第三方独立上游容器镜像**：`cloud-auto-save-x`（`ozoo0/cloud-auto-save-x:v1.0.9`，AGPL-3.0）、`openlist` / `ft-webdav`（`openlistteam/openlist:v4.2.10`，AGPL-3.0）、`pansou`（MIT）与可选 `lucky`（`gdy666/lucky:v3.8.1`，MIT）均作为独立上游容器镜像在运行时编排调用；本仓库以 MIT 协议开源，仅包含编排脚本、防误删护栏、网关安全模板、加密备份与原生网页控制中心，不含上游 AGPL 组件源码，详见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
 > 3. **容器与宿主机职责分离**：Docker Compose 负责运行核心服务容器；定时巡检、STRM 双缓冲发布、大文件多盘补源与加密备份由**宿主机 Cron**（见 `configs/cron/crontab.example`）驱动。`ft-web` 容器默认不挂载宿主机 `data/`、`strm_raw/`、`.admin_pw` 或 Docker Socket，宿主机级片库写入与独立侧车启停需在宿主机 CLI 执行。
 
 ---
@@ -28,10 +28,10 @@
 
 ![影片与追更中心（Demo 模式预览）](docs/screenshots/media-pipeline.png)
 
-### 3. 系统 55 项体检与历史运行记录
-按「基础服务 (22) / 影片库 (9) / 自动任务 (6) / 运行环境 (18)」四大分组展示系统 55 项体检结果，支持按状态快速筛选与一键触发在线连通性检测（宿主机部署时可执行完整 55 项巡检）；点击下方历史运行记录任意一行，可在右侧展开脱敏后的错误摘要与技术详情。
+### 3. 系统 53 项体检与历史运行记录
+按「基础服务 (20) / 影片库 (9) / 自动任务 (6) / 运行环境 (18)」四大分组展示与 `scripts/checks/*.py` 真实检查项完全一致的 53 项体检结果，支持按状态快速筛选与一键触发在线连通性检测（宿主机部署时可执行完整 53 项巡检）；点击下方历史运行记录任意一行，可在右侧展开脱敏后的错误摘要与技术详情。
 
-![系统 55 项体检与历史运行记录（Demo 模式预览）](docs/screenshots/health-jobs.png)
+![系统 53 项体检与历史运行记录（Demo 模式预览）](docs/screenshots/health-jobs.png)
 
 ### 4. 系统设置与网址配置
 每个填写框均配有大白话名称与一句话说明；所有密码与密钥默认隐藏保护且永不明文回传；修改配置采用 `0600` 原子替换且支持含 `$` 与中文的复杂密码；点击「生成并检查访问配置」纯 Python 解析 `.env` 渲染 Nginx 模板并自动校验无遗漏占位符。
@@ -47,7 +47,7 @@
 - **影片库更新同步与防误删自动保护**：由宿主机单点同步发布正式片库，自动校验文件格式、保留既有更新时间，并在检测到影片数量异常骤减时立即触发「自动暂停保护（防误删）」并保留上一次完整可播目录。
 - **公网最小暴露与自动封禁**：看片域名只放行播放路径，挂库域名只允许专用只读账号浏览，并自动识别封禁恶意扫描与密码爆破来源。
 - **多网盘补源与大文件稳定直传**：优先使用移动云盘直存，缺集或冷门资源按需经宿主机走备用网盘分片中转上传，并校验字节数与前段可播性、拦截受限占位短片。
-- **系统 55 项体检与无私钥加密备份**：服务器不保存外部通知密钥，体检结果与提醒只落盘到本地；备份脚本在内存中仅用 `age` 公钥加密配置和核心数据库，避免私钥或明文落盘。
+- **系统 53 项体检与无私钥加密备份**：服务器不保存外部通知密钥，体检结果与提醒只落盘到本地；备份脚本在内存中仅用 `age` 公钥加密配置和核心数据库，避免私钥或明文落盘。
 
 ### 原生网页控制中心 (`ft-web`)
 - **查看状态零云盘消耗**：打开或刷新控制中心只读本地状态快照与轻量本地探针，绝不触发上游云盘 API 请求。
@@ -98,7 +98,7 @@ docker compose -f docker/docker-compose.playback-pilot.yml --env-file .env up -d
 启动后在浏览器访问 `http://<FT_HOST_LAN_IP>:8080` 进入控制中心（建议仅在局域网或反向代理 HTTPS 下访问）。
 
 ### 第 3 步：配置宿主机凭据与 Cron 编排
-容器启动仅提供核心服务与网页控制中心；全自动追更、55 项体检、STRM 双缓冲发布与加密备份需在宿主机完成 `.admin_pw` / `.openlist_token` 等本地凭据初始化并安装 `configs/cron/crontab.example`，详见 [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)。
+容器启动仅提供核心服务与网页控制中心；全自动追更、53 项体检、STRM 双缓冲发布与加密备份需在宿主机完成 `.admin_pw` / `.openlist_token` 等本地凭据初始化并安装 `configs/cron/crontab.example`，详见 [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)。
 
 > **严格只读观测模式（可选加固）**：默认 `docker/docker-compose.yml` 为 `ft-web` 挂载了 `../_fill:/app/_fill:rw` 与 `../.env:/app/.env:rw`（受 `FT_WEB_ADMIN_PASSWORD` 门禁保护），以便在网页端完成配置保存、Nginx 规则生成与连通性检测。如需物理只读观测，将两行末尾 `:rw` 改为 `:ro` 重启 `ft-web` 即可（所有写操作将返回 `rc=78`）。
 
@@ -106,7 +106,7 @@ docker compose -f docker/docker-compose.playback-pilot.yml --env-file .env up -d
 
 ## 零云盘本地「演示模式」体验
 
-不想先接移动云盘、只想看看界面效果？可以直接开启内置演示模式（`FT_WEB_DEMO_MODE=true`），零配置体验全套 4 大页面、55 项体检矩阵、海报墙和模拟防误删暂停横幅：
+不想先接移动云盘、只想看看界面效果？可以直接开启内置演示模式（`FT_WEB_DEMO_MODE=true`），零配置体验全套 4 大页面、53 项体检矩阵、海报墙和模拟防误删暂停横幅：
 
 ### 方式 A：直接用 Docker 单独体验
 ```bash
@@ -141,6 +141,7 @@ FT_WEB_DEMO_MODE=true FT_WEB_PORT=8080 \
 ├── .dockerignore                      # 隔离构建上下文，避免误打包本地缓存与密钥
 ├── .gitignore                         # 严格忽略密钥、运行态、影片索引、数据库与日志
 ├── LICENSE                            # MIT License
+├── THIRD_PARTY_NOTICES.md             # 第三方独立上游容器镜像与许可证边界说明
 ├── FEATURE_MAP.md                     # 用户视角功能地图、接口契约与一键验收手册
 ├── docker/
 │   ├── docker-compose.yml             # 核心服务栈 + ft-web 控制中心 (+ 可选 edge 反代)
@@ -161,7 +162,7 @@ FT_WEB_DEMO_MODE=true FT_WEB_PORT=8080 \
 │   └── llm.env.example                # 可选智能片名核对配置模板
 ├── scripts/
 │   ├── lib/                           # 公共工具库（统一配置读取、防冲突锁继承与安全校验）
-│   ├── checks/                        # 系统 55 项模块化体检
+│   ├── checks/                        # 系统 53 项模块化体检
 │   ├── client/                        # 控制端辅助 CLI、提醒转发与离线监控
 │   ├── git-hooks/                     # 提交前语法、密钥防泄露与契约单测钩子
 │   ├── ft_contract_lint.py            # 脱敏/私有路径/SyntaxWarning/零 Emoji 静态门禁

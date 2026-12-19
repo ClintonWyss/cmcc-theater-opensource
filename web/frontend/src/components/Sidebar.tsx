@@ -14,7 +14,7 @@ interface Props {
 const NAV_ITEMS: Array<{ id: NavTab; label: string; sub: string; icon: LucideIcon }> = [
   { id: "overview", label: "运行概览", sub: "播放线路状态与额度", icon: Network },
   { id: "media", label: "影片与追更中心", sub: "海报墙与上传同步", icon: Film },
-  { id: "health", label: "系统 55 项体检", sub: "体检报告与历史记录", icon: ShieldCheck },
+  { id: "health", label: "系统 53 项体检", sub: "体检报告与历史记录", icon: ShieldCheck },
   { id: "config", label: "系统设置与网址配置", sub: "域名、密码与访问配置", icon: Sliders },
 ];
 

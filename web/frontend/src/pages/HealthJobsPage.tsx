@@ -35,14 +35,14 @@ export const HealthJobsPage: React.FC<Props> = ({ data, busyAction, onRunHealthc
 
   return (
     <div className="space-y-4">
-      {/* 55-Item Healthcheck Matrix */}
+      {/* 53-Item Healthcheck Matrix */}
       <div className="rounded-lg border border-hairline bg-surface-1 p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-emerald-400" strokeWidth={1.5} />
               <h2 className="text-sm font-semibold text-zinc-100">
-                系统 55 项体检
+                系统 53 项体检
               </h2>
             </div>
             <p className="mt-0.5 text-xs text-zinc-500 tabular-nums">

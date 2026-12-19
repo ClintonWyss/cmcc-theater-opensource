@@ -58,15 +58,15 @@ class TestWebConsoleCore(unittest.TestCase):
         self.assertFalse(exit_codes.EMOJI_RE.search(cleaned))
         self.assertIn("[已隐藏敏感内容]", cleaned)
 
-    def test_demo_provider_contract_55_checks_and_zero_emoji(self):
+    def test_demo_provider_contract_53_checks_and_zero_emoji(self):
         demo_provider.reset_demo_state()
         overview = demo_provider.get_demo_overview()
         media = demo_provider.get_demo_media_pipeline()
         hj = demo_provider.get_demo_health_and_jobs()
 
-        # Exactly 55 healthcheck items across the 4 contract categories matching scripts/checks/
-        self.assertEqual(hj["counts"]["total"], 55)
-        self.assertEqual(len(hj["checks"]), 55)
+        # Exactly 53 healthcheck items across the 4 contract categories matching real ft_healthcheck.py output
+        self.assertEqual(hj["counts"]["total"], 53)
+        self.assertEqual(len(hj["checks"]), 53)
         self.assertEqual({c["category"] for c in hj["checks"]}, {"core", "library", "ops", "platform"})
 
         # All 6 exit codes represented in demo job ledger

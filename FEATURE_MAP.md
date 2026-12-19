@@ -10,7 +10,7 @@ Single-page user and agent reference mapping UI entrypoints, stable `data-testid
 | **TopBar & STRM Circuit Breaker** | `components/TopBar.tsx`, `CircuitBreakerBanner.tsx` | Always mounted after auth | `mode-badge`, `toggle-demo-breaker-btn` (demo), `strm-circuit-breaker-banner`, `action-toast` | Demo toggle activates red pause banner containing `自动暂停保护`; every action renders plain-Chinese `action-toast` with zero Emojis (including `U+20E3`). |
 | **Overview & Topology** | `pages/OverviewPage.tsx` | Default tab (`overview`) | `mode-badge`, topology endpoint cards (`mv_endpoint`, `dav_endpoint`) | Displays real probe/snapshot-derived service health (reports `unknown` when no live telemetry exists; never hardcodes `ok`), official CDN 302 playback endpoints, STRM publish status, and telemetry summary. |
 | **Media & Pipeline** | `pages/MediaPipelinePage.tsx` | `nav-media` | `poster-wall` / `poster-wall-empty`, `media-filter-*`, `vod-title-input`, `vod-search-btn`, `action-relay-status`, `pilot-readonly-status` | Container-safe read-only VOD search (`FT_PANSOU_URL`) and relay status precheck (`ft_relay_pipeline.py status --json`); live poster wall dynamically renders only real telemetry-backed filter tabs (zero ghost tabs); host-only mutations display honest read-only status and host CLI commands. |
-| **55-Item Health Matrix & Jobs** | `pages/HealthJobsPage.tsx` | `nav-health` | `health-group-core`, `health-group-library`, `health-group-ops`, `health-group-platform`, `health-filter-all`, `health-filter-warn`, `run-healthcheck-btn`, `job-row-*`, `job-detail-drawer`, `close-job-drawer` | Renders 4-group 55-item health matrix (`core` 22, `library` 9, `ops` 6, `platform` 18), filters by status, executes container-safe live service probes (or full host 55-item `ft_healthcheck.py` when `data/app.db` is present), and opens sanitized job detail drawer. |
+| **53-Item Health Matrix & Jobs** | `pages/HealthJobsPage.tsx` | `nav-health` | `health-group-core`, `health-group-library`, `health-group-ops`, `health-group-platform`, `health-filter-all`, `health-filter-warn`, `run-healthcheck-btn`, `job-row-*`, `job-detail-drawer`, `close-job-drawer` | Renders 4-group 53-item health matrix (`core` 20, `library` 9, `ops` 6, `platform` 18) aligned 1:1 with `scripts/checks/*.py`, filters by status, executes container-safe live service probes (or full host 53-item `ft_healthcheck.py` when `data/app.db` is present), and opens sanitized job detail drawer. |
 | **Configuration & Gateway** | `pages/ConfigGatewayPage.tsx` | `nav-config` | `config-tab-gateway`, `config-tab-extensions`, `cfg-input-FT_TMDB_API_KEY`, `save-config-btn`, `render-nginx-btn`, `nginx-validation-status`, `nginx-preview-output` | Secrets are always masked (`type="password"`, raw values never returned to UI); atomic `0600` `.env` persistence safely quotes `$`/spaces; pure-Python Nginx renderer validates template (`检查通过`) with zero unexpanded `${FT_*}` placeholders. |
 
 ## 2. FastAPI Route Contract (`web/backend/main.py` — 17 Routes)
@@ -23,10 +23,10 @@ Single-page user and agent reference mapping UI entrypoints, stable `data-testid
 | `POST /api/auth/logout` | No | Session | Clears session cookie. |
 | `GET /api/overview` | Yes (401) | Read-only | Probe/snapshot-derived topology (`unknown` if absent), endpoints, STRM circuit-breaker flag, summary metrics. |
 | `GET /api/media` | Yes (401) | Read-only | Library lifecycle & relay ledger poster items, `available_statuses`, relay queue, read-only pilot state. |
-| `GET /api/health-jobs` | Yes (401) | Read-only | 55-item health check matrix (`_fill/nas_alert_state.json`) + sanitized job execution ledger (`_fill/jobs.db`). |
+| `GET /api/health-jobs` | Yes (401) | Read-only | 53-item health check matrix (`_fill/nas_alert_state.json`) + sanitized job execution ledger (`_fill/jobs.db`). |
 | `GET /api/config` | Yes (401) | Read-only | Allowlisted config fields with secret keys masked (`configured`/`hint`, never raw secret). |
 | `PUT /api/config` | Yes (401) | `writes_enabled` + `.env:rw` | Persists allowlisted settings atomically (`0600`, `$`-safe quoting); 403 fail-closed when password unset or `.env` read-only. |
-| `POST /api/actions/healthcheck` | Yes (401) | Container-safe | Runs bounded HTTP probes across `ft-net` services (or full 55-item `ft_healthcheck.py` when host `data/app.db` is present); returns unified `exit_meta`. |
+| `POST /api/actions/healthcheck` | Yes (401) | Container-safe | Runs bounded HTTP probes across `ft-net` services (or full 53-item `ft_healthcheck.py` when host `data/app.db` is present); returns unified `exit_meta`. |
 | `POST /api/actions/vod` | Yes (401) | `search`: Read-only; `enqueue`/`delete`: Host-only | `search` queries `FT_PANSOU_URL/api/search` (zero Emoji/Markdown); Live `enqueue`/`delete` fail closed with `rc=78` + host CLI guide. |
 | `POST /api/actions/strm-publish` | Yes (401) | Host-only (`strm_raw/` + `strm/`) | Runs `ft_strm_publish.py` with `FT_WRITER_OWNER` lock inheritance on host; returns `rc=78` + host CLI guide inside default container. |
 | `POST /api/actions/relay` | Yes (401) | `dry_run=true`: Container-safe; `false`: Host-only | `dry_run=true` runs `ft_relay_pipeline.py status --json`; `dry_run=false` runs `run-night-window --execute --ignore-window --json` on host or returns `rc=78` in default container. |
@@ -58,7 +58,7 @@ Single-page user and agent reference mapping UI entrypoints, stable `data-testid
 - **Contract Lint Only**: `python3 -W error::SyntaxWarning scripts/ft_contract_lint.py`
 - **Key Backend Pipeline Scripts (Host Cron / CLI)**:
   - `scripts/ft_p0_probe.py`: P0 entry & 302/CDN Range 206 probe
-  - `scripts/ft_healthcheck.py`: 55-item structured health audit (`--json [path]`)
+  - `scripts/ft_healthcheck.py`: 53-item structured health audit (`--json [path]`, 5-module `source_sha256`)
   - `scripts/ft_strm_publish.py`: Atomic dual-buffer STRM publisher with delete-limit circuit breaker
   - `scripts/ft_nas_alert.py`: Alert triage & L3 auto-heal breaker
   - `configs/nginx/render-nginx.sh`: Pure-Python `.env` parameterized read-only WebDAV/302 Nginx template renderer

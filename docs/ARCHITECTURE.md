@@ -36,3 +36,5 @@ This project implements a decoupled, zero-bandwidth-relay home theater pipeline 
 4. **Zero-Credential Server Alerting & Zero-Private-Key Encrypted Backup**:
    - The server writes structured health snapshots (`_fill/nas_alert_state.json`) and outbox events (`_fill/personal_feishu_outbox.json`) without holding external notification tokens.
    - Daily encrypted backups (`scripts/ft_backup_export.py`) use `age` X25519 public-key encryption inside a `noswap` tmpfs workspace — the server holds only the public key, never the decryption private key.
+5. **Independent Third-Party Upstream Containers**:
+   - Runtime container services (`cloud-auto-save-x`, `openlist` / `ft-webdav`, `pansou`, and optional `lucky`) are orchestrated as independent unmodified upstream open-source images over Docker networks and HTTP APIs; see [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) for upstream repositories and license boundaries (AGPL-3.0 / MIT).

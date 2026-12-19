@@ -4,7 +4,7 @@
 Requirements enforced:
 - Full auth flow (unauthenticated login view -> rejected bad password -> valid demo login).
 - All 5 functional modules exercised (TopBar + Circuit-Breaker Banner, Overview Topology,
-  Media & Poster Wall + container-safe search & relay status precheck, 55-item Health Matrix +
+  Media & Poster Wall + container-safe search & relay status precheck, 53-item Health Matrix +
   Job Detail Drawer, Masked Config + Nginx template rendering/validation).
 - 0 console errors, 0 uncaught page errors, 0 HTTP 5xx responses across entire run.
 - Strict full-page DOM zero-Emoji regex assertion (hits == 0 on every view).
@@ -184,8 +184,8 @@ def main() -> int:
         page.screenshot(path=str(SCREENSHOT_DIR / "media-pipeline.png"), full_page=False)
         print("      Saved docs/screenshots/media-pipeline.png")
 
-        # 4. 55-Item Health Matrix + Job Detail Drawer
-        print("[4/5] Verifying 55-item Health Matrix, filters, healthcheck action & Job Drawer...")
+        # 4. 53-Item Health Matrix + Job Detail Drawer
+        print("[4/5] Verifying 53-item Health Matrix, filters, healthcheck action & Job Drawer...")
         page.click('[data-testid="nav-health"]')
         page.locator('[data-testid="health-group-core"]').wait_for(state="visible", timeout=10000)
         for cat in ("core", "library", "ops", "platform"):
@@ -212,7 +212,7 @@ def main() -> int:
             target_row = job_rows.first
         target_row.click()
         page.locator('[data-testid="job-detail-drawer"]').wait_for(state="visible", timeout=5000)
-        # Keep the 55-item matrix + jobs table top framed cleanly behind the non-blur drawer
+        # Keep the 53-item matrix + jobs table top framed cleanly behind the non-blur drawer
         page.evaluate("window.scrollTo(0, 0)")
         page.wait_for_timeout(300)
         assert_zero_emoji_in_dom(page, "health-jobs-with-drawer")

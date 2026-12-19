@@ -10,8 +10,10 @@ OUT_DIR="${FT_NGINX_OUT_DIR:-$REPO_ROOT/nginx-public}"
 
 python3 - "$REPO_ROOT" "$ENV_FILE" "$OUT_DIR" << 'PY'
 import base64
+import ipaddress
 import os
 import pathlib
+import re
 import sys
 
 repo_root = pathlib.Path(sys.argv[1])
@@ -60,19 +62,44 @@ def get_val(key: str, default: str = "") -> str:
     return default
 
 
-mv_domain = get_val("FT_MV_DOMAIN", "mv.example.com")
-dav_domain = get_val("FT_DAV_DOMAIN", "dav.example.com")
-public_port = get_val("FT_PUBLIC_PORT", "8443")
-public_scheme = get_val("FT_PUBLIC_SCHEME", "https")
-trusted_proxy = get_val("FT_TRUSTED_PROXY_IP") or get_val("FT_HOST_LAN_IP", "127.0.0.1")
-pilot_port = get_val("FT_PLAYBACK_PILOT_PORT", "9011")
-dav_user = get_val("FT_WEBDAV_READONLY_USER", "media_reader")
+mv_domain = get_val("FT_MV_DOMAIN", "mv.example.com").strip()
+dav_domain = get_val("FT_DAV_DOMAIN", "dav.example.com").strip()
+public_port = get_val("FT_PUBLIC_PORT", "8443").strip()
+public_scheme = get_val("FT_PUBLIC_SCHEME", "https").strip()
+trusted_proxy = (get_val("FT_TRUSTED_PROXY_IP") or get_val("FT_HOST_LAN_IP", "127.0.0.1")).strip()
+pilot_port = get_val("FT_PLAYBACK_PILOT_PORT", "9011").strip()
+dav_user = get_val("FT_WEBDAV_READONLY_USER", "media_reader").strip()
+
+_HOST_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
+_USER_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+_B64_RE = re.compile(r"^[A-Za-z0-9+/=]{1,128}$")
+
+def _fail(msg: str) -> None:
+    print(f"ERROR: {msg}", file=sys.stderr)
+    sys.exit(2)
+
+for _k, _v in (("FT_MV_DOMAIN", mv_domain), ("FT_DAV_DOMAIN", dav_domain)):
+    if not _v or len(_v) > 253 or not _HOST_RE.fullmatch(_v):
+        _fail(f"Invalid hostname for {_k}: {_v!r}")
+for _k, _v in (("FT_PUBLIC_PORT", public_port), ("FT_PLAYBACK_PILOT_PORT", pilot_port)):
+    if not _v.isdigit() or not (1 <= int(_v) <= 65535):
+        _fail(f"Invalid port for {_k}: {_v!r}")
+if public_scheme not in ("http", "https"):
+    _fail(f"Invalid scheme for FT_PUBLIC_SCHEME: {public_scheme!r}")
+try:
+    ipaddress.ip_network(trusted_proxy, strict=False)
+except ValueError:
+    _fail(f"Invalid IP/CIDR for FT_TRUSTED_PROXY_IP: {trusted_proxy!r}")
+if not _USER_RE.fullmatch(dav_user):
+    _fail(f"Invalid username for FT_WEBDAV_READONLY_USER: {dav_user!r}")
 
 # Compute exact case-sensitive Basic Auth prefix matching "<user>:" (truncate incomplete trailing b64 char if needed)
 raw_prefix = f"{dav_user}:".encode("utf-8")
 full_b64 = base64.b64encode(raw_prefix).decode("ascii")
 aligned_chars = (len(raw_prefix) * 8) // 6
-b64_prefix = get_val("FT_WEBDAV_USER_B64_PREFIX") or full_b64[:aligned_chars]
+b64_prefix = (get_val("FT_WEBDAV_USER_B64_PREFIX") or full_b64[:aligned_chars]).strip()
+if not _B64_RE.fullmatch(b64_prefix):
+    _fail("Invalid Base64 prefix for FT_WEBDAV_USER_B64_PREFIX")
 b64_prefix = b64_prefix.rstrip("=")
 
 if (public_scheme == "https" and str(public_port) == "443") or (public_scheme == "http" and str(public_port) == "80"):

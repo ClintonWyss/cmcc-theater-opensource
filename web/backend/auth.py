@@ -17,6 +17,7 @@ from fastapi import Cookie, HTTPException, Request, Response
 COOKIE_NAME = "ft_web_session"
 SESSION_TTL_SECONDS = 12 * 3600
 DEMO_DEFAULT_PASSWORD = "demo-preview-2026"
+MIN_SESSION_SECRET_BYTES = 16
 
 _EPHEMERAL_SECRET = secrets.token_hex(32)
 _RATE_LOCK = threading.Lock()
@@ -50,6 +51,46 @@ def _login_lockout_seconds() -> int:
         return 60
 
 
+def _rate_limit_max_keys() -> int:
+    try:
+        return max(1, int(os.environ.get("FT_WEB_RATE_LIMIT_MAX_KEYS", "4096")))
+    except ValueError:
+        return 4096
+
+
+def _prune_rate_limiter_locked(ts: float) -> None:
+    """Prune expired rate-limit records and enforce a strict upper bound to prevent memory growth."""
+    window = _login_window_seconds()
+    cutoff = ts - window
+    max_keys = _rate_limit_max_keys()
+
+    expired_locks = [k for k, until in _LOCKED_UNTIL.items() if until <= ts]
+    for k in expired_locks:
+        _LOCKED_UNTIL.pop(k, None)
+
+    empty_keys = []
+    for k, bucket in _FAILED_ATTEMPTS.items():
+        while bucket and bucket[0] < cutoff:
+            bucket.popleft()
+        if not bucket:
+            empty_keys.append(k)
+    for k in empty_keys:
+        _FAILED_ATTEMPTS.pop(k, None)
+
+    if len(_LOCKED_UNTIL) > max_keys:
+        overflow = len(_LOCKED_UNTIL) - max_keys
+        for k, _ in sorted(_LOCKED_UNTIL.items(), key=lambda kv: kv[1])[:overflow]:
+            _LOCKED_UNTIL.pop(k, None)
+
+    if len(_FAILED_ATTEMPTS) > max_keys:
+        overflow = len(_FAILED_ATTEMPTS) - max_keys
+        for k, _ in sorted(
+            _FAILED_ATTEMPTS.items(),
+            key=lambda kv: kv[1][-1] if kv[1] else 0.0,
+        )[:overflow]:
+            _FAILED_ATTEMPTS.pop(k, None)
+
+
 def reset_login_rate_limiter() -> None:
     """Clear in-memory login failure windows (for deterministic tests)."""
     with _RATE_LOCK:
@@ -73,11 +114,10 @@ def check_login_rate_limit(client_key: str, now: float | None = None) -> int:
     """Return remaining retry-after seconds (>0) if blocked, or 0 if allowed."""
     ts = float(now if now is not None else time.monotonic())
     with _RATE_LOCK:
+        _prune_rate_limiter_locked(ts)
         until = _LOCKED_UNTIL.get(client_key, 0.0)
         if until > ts:
             return max(1, int(until - ts + 0.999))
-        if until and until <= ts:
-            _LOCKED_UNTIL.pop(client_key, None)
         return 0
 
 
@@ -88,6 +128,7 @@ def record_login_failure(client_key: str, now: float | None = None) -> int:
     max_attempts = _login_max_attempts()
     lockout = _login_lockout_seconds()
     with _RATE_LOCK:
+        _prune_rate_limiter_locked(ts)
         bucket = _FAILED_ATTEMPTS.setdefault(client_key, deque())
         cutoff = ts - window
         while bucket and bucket[0] < cutoff:
@@ -95,8 +136,10 @@ def record_login_failure(client_key: str, now: float | None = None) -> int:
         bucket.append(ts)
         if len(bucket) >= max_attempts:
             _LOCKED_UNTIL[client_key] = ts + lockout
-            bucket.clear()
+            _FAILED_ATTEMPTS.pop(client_key, None)
+            _prune_rate_limiter_locked(ts)
             return lockout
+        _prune_rate_limiter_locked(ts)
         return 0
 
 
@@ -122,14 +165,32 @@ def password_is_configured() -> bool:
     return bool(configured_admin_password())
 
 
+def session_secret_error() -> str | None:
+    """In LIVE mode, an explicitly configured FT_WEB_SESSION_SECRET must be >= 16 bytes."""
+    if is_demo_mode():
+        return None
+    raw = os.environ.get("FT_WEB_SESSION_SECRET", "").strip()
+    if raw and len(raw.encode("utf-8")) < MIN_SESSION_SECRET_BYTES:
+        return (
+            f"FT_WEB_SESSION_SECRET 长度不足 {MIN_SESSION_SECRET_BYTES} 字节，"
+            "请在 .env 中改用至少 16 字节（建议 openssl rand -hex 32）后重启容器。"
+        )
+    return None
+
+
 def writes_enabled() -> bool:
-    """Fail-closed write gate: LIVE mode requires FT_WEB_ADMIN_PASSWORD."""
+    """Fail-closed write gate: LIVE mode requires FT_WEB_ADMIN_PASSWORD and valid session secret."""
     if is_demo_mode():
         return True
+    if session_secret_error():
+        return False
     return password_is_configured()
 
 
 def _session_secret() -> bytes:
+    err = session_secret_error()
+    if err:
+        raise ValueError(err)
     raw = os.environ.get("FT_WEB_SESSION_SECRET", "").strip()
     if raw:
         return raw.encode("utf-8")
@@ -152,7 +213,10 @@ def verify_session_token(token: str | None) -> dict[str, Any] | None:
     if not token or "." not in token:
         return None
     b64, sig = token.split(".", 1)
-    expected = _sign(b64)
+    try:
+        expected = _sign(b64)
+    except ValueError:
+        return None
     if not _const_eq(sig, expected):
         return None
     try:
@@ -162,12 +226,19 @@ def verify_session_token(token: str | None) -> dict[str, Any] | None:
             return None
         if int(data.get("exp", 0)) <= int(time.time()):
             return None
+        expected_mode = "demo" if is_demo_mode() else "live"
+        if data.get("m") != expected_mode:
+            return None
         return data
     except Exception:
         return None
 
 
 def verify_credentials(username: str, password: str) -> tuple[bool, str]:
+    secret_err = session_secret_error()
+    if secret_err:
+        return False, secret_err
+
     expected_user = configured_admin_user()
     if not _const_eq(username.strip(), expected_user):
         return False, "管理员账号或登录密码不对，请核对后再试"

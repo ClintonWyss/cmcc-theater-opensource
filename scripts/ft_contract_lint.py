@@ -112,7 +112,7 @@ def lint_repo(root: pathlib.Path = REPO_ROOT) -> list[str]:
         # Collect zero-emoji targets (README, FEATURE_MAP, docs, .github, web/backend, web/frontend/src)
         parts = rel.parts
         if (
-            rel in (pathlib.Path("README.md"), pathlib.Path("FEATURE_MAP.md"), pathlib.Path("web/frontend/index.html"))
+            rel in (pathlib.Path("README.md"), pathlib.Path("FEATURE_MAP.md"), pathlib.Path("THIRD_PARTY_NOTICES.md"), pathlib.Path("web/frontend/index.html"))
             or (len(parts) >= 2 and parts[0] == "docs" and abs_p.suffix == ".md")
             or (len(parts) >= 2 and parts[0] == ".github" and abs_p.suffix in {".yml", ".yaml", ".md"})
             or (len(parts) >= 3 and parts[:2] == ("web", "backend") and abs_p.suffix == ".py" and abs_p.name != "exit_codes.py")

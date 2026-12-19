@@ -71,7 +71,7 @@ services:
         max-file: "3"
 
   ft-webdav:
-    image: openlistteam/openlist:latest
+    image: openlistteam/openlist:v4.2.10
     container_name: ft-webdav
     restart: unless-stopped
     stop_grace_period: 45s
@@ -110,7 +110,7 @@ services:
         max-file: "3"
 
   openlist:
-    image: openlistteam/openlist:latest
+    image: openlistteam/openlist:v4.2.10
     container_name: openlist-theater
     restart: unless-stopped
     mem_limit: 1024m
@@ -150,6 +150,8 @@ services:
         max-file: "3"
 
   pansou:
+    # Upstream GHCR fish2018/pansou-web publishes only latest/main/sha-* tags (no semver tags);
+    # set FT_PANSOU_IMAGE in .env to pin a specific sha-* tag or local panicfix build.
     image: ${FT_PANSOU_IMAGE:-ghcr.io/fish2018/pansou-web:latest}
     container_name: pansou
     restart: unless-stopped
@@ -196,7 +198,7 @@ services:
 
   lucky:
     profiles: ["edge"]
-    image: gdy666/lucky:v3
+    image: gdy666/lucky:v3.8.1
     container_name: lucky-edge
     network_mode: host
     restart: unless-stopped

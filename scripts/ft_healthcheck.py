@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""ft_healthcheck.py —— 家庭影院系统一键健康巡检（只读 · 55 项模块化编排）
+"""ft_healthcheck.py —— 家庭影院系统一键健康巡检（只读 · 53 项模块化编排）
 
 模块划分（scripts/checks/）：
   - core_checks.py     核心设施、STRM/孤儿/占位、任务执行、播放探针、备份与磁盘
@@ -201,9 +201,27 @@ def main(argv=None):
             j_idx = argv.index("--json")
             if j_idx + 1 < len(argv) and not str(argv[j_idx + 1]).startswith("-"):
                 jf = argv[j_idx + 1]
+        _sha_files = (
+            "ft_healthcheck.py",
+            "checks/core_checks.py",
+            "checks/library_checks.py",
+            "checks/ops_checks.py",
+            "checks/platform_checks.py",
+        )
+        _source_sha = {}
+        for _rel in _sha_files:
+            with open(os.path.join(os.path.dirname(__file__), _rel), "rb") as _sf:
+                _source_sha[_rel] = hashlib.sha256(_sf.read()).hexdigest()
         atomic_write_json(
             jf,
-            {"schema": 2, "ts": time.strftime("%FT%T"), "generated_at": time.time(), "complete": True, "results": results, "source_sha256": {rel: __import__("hashlib").sha256(open(os.path.join(os.path.dirname(__file__), rel), "rb").read()).hexdigest() for rel in ("ft_healthcheck.py", "checks/ops_checks.py", "checks/platform_checks.py")}},
+            {
+                "schema": 2,
+                "ts": time.strftime("%FT%T"),
+                "generated_at": time.time(),
+                "complete": True,
+                "results": results,
+                "source_sha256": _source_sha,
+            },
         )
         print("\n明细已写", jf)
         return 0 if not warn else 1

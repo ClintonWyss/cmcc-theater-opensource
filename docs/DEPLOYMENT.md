@@ -3,7 +3,7 @@
 ## Prerequisites
 
 - Linux host / NAS (single-host deployment) with Docker Engine & Docker Compose v2
-- Third-party core container `ozoo0/cloud-auto-save-x:v1.0.9` (pinned upstream tag; closed-source runtime)
+- Independent third-party open-source upstream container images pinned in `docker/docker-compose.yml` (`ozoo0/cloud-auto-save-x:v1.0.9` [AGPL-3.0], `openlistteam/openlist:v4.2.10` [AGPL-3.0], `gdy666/lucky:v3.8.1` [MIT], and `ghcr.io/fish2018/pansou-web` [MIT]; see [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md))
 - Python 3.10+ on the host for scheduled Cron orchestration (standard library only — no third-party pip dependencies required for core scripts)
 - `curl`, `sqlite3`, `flock`, `xz`, `age` (for encrypted backups), and `ffprobe` (optional, for quality probes)
 - Public IPv4/IPv6 with TLS certificate & reverse proxy (e.g., Lucky v3, Caddy, or Nginx)
