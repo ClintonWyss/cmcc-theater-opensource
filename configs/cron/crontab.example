@@ -4,6 +4,9 @@
 # Replace /opt/cmcc-theater with your actual FT_BASE_DIR.
 # Every job executes via scripts/ft_job.py for flock serialization,
 # process-group timeout cleanup, and SQLite job ledger recording (_fill/jobs.db).
+# IMPORTANT: Host cron does not consult FT_SCHEDULER_OWNER. If you run the optional
+# ft-worker container (`--profile worker`, FT_SCHEDULER_OWNER=worker), remove or
+# disable these host crontab entries first to avoid duplicate scheduled execution.
 # ==============================================================================
 
 SHELL=/bin/bash
