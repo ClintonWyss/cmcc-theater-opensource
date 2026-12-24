@@ -68,6 +68,9 @@ def assert_zero_emoji_in_dom(page: Page, stage: str) -> None:
     hits = EMOJI_RE.findall(dom_text)
     if hits:
         raise AssertionError(f"[{stage}] Forbidden Emoji detected in DOM ({len(hits)} hits): {hits[:10]!r}")
+    broken = re.findall(r"\bundefined\b|\bNaN\b|\[object Object\]", dom_text)
+    if broken:
+        raise AssertionError(f"[{stage}] Unrendered or broken value detected in DOM: {broken[:10]!r}")
 
 
 def dismiss_toast_if_visible(page: Page) -> None:
@@ -118,6 +121,9 @@ def main() -> int:
         print("[1/5] Loading login page and validating auth flow...")
         page.goto(BASE_URL, wait_until="networkidle")
         page.locator('[data-testid="login-submit"]').wait_for(state="visible", timeout=10000)
+        assert (
+            page.locator('[data-testid="login-password"]').get_attribute("type") == "password"
+        ), "Login password input must be masked as type=password"
         assert_zero_emoji_in_dom(page, "login-page")
 
         # Verify rejected login shows error message

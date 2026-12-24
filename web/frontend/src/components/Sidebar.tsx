@@ -86,11 +86,11 @@ export const Sidebar: React.FC<Props> = ({
           <div className="space-y-1 rounded border border-hairline bg-carbon px-2.5 py-2 font-mono text-[11px] tabular-nums">
             <div className="flex items-center justify-between gap-2 text-zinc-400">
               <span className="font-sans text-[10px] text-zinc-500">看片</span>
-              <span className="truncate text-zinc-200">{mvEndpoint || "mv.example.com:8443"}</span>
+              <span className="truncate text-zinc-200">{mvEndpoint || "尚未读取"}</span>
             </div>
             <div className="flex items-center justify-between gap-2 text-zinc-400">
               <span className="font-sans text-[10px] text-zinc-500">挂库</span>
-              <span className="truncate text-zinc-200">{davEndpoint || "dav.example.com:8443"}</span>
+              <span className="truncate text-zinc-200">{davEndpoint || "尚未读取"}</span>
             </div>
           </div>
         </div>

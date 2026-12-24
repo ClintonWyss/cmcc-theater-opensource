@@ -11,6 +11,7 @@ interface Props {
 
 export const JobDetailDrawer: React.FC<Props> = ({ job, onClose }) => {
   if (!job) return null;
+  const seconds = Number.isFinite(job.seconds) ? job.seconds : 0;
 
   return (
     <div
@@ -61,7 +62,7 @@ export const JobDetailDrawer: React.FC<Props> = ({ job, onClose }) => {
                 <span>本次耗时</span>
               </div>
               <div className="mt-1 font-mono text-xs text-zinc-200 tabular-nums">
-                {job.seconds.toFixed(2)} 秒
+                {seconds.toFixed(2)} 秒
               </div>
             </div>
           </div>
@@ -71,7 +72,7 @@ export const JobDetailDrawer: React.FC<Props> = ({ job, onClose }) => {
               运行结果说明
             </div>
             <p className="mt-1.5 text-xs leading-relaxed text-zinc-200">
-              {job.exit_meta.description}
+              {job.exit_meta?.description || "暂无运行结果说明。"}
             </p>
           </div>
 
@@ -86,7 +87,7 @@ export const JobDetailDrawer: React.FC<Props> = ({ job, onClose }) => {
             <pre className="min-h-[140px] whitespace-pre-wrap break-words rounded-md border border-hairline bg-carbon p-4 font-mono text-xs leading-relaxed text-zinc-300">
               {job.err_tail
                 ? job.err_tail
-                : `任务「${job.display_name || job.name}」已在 ${job.seconds.toFixed(2)} 秒内顺利结束，没有异常报错内容。`}
+                : `任务「${job.display_name || job.name}」已在 ${seconds.toFixed(2)} 秒内顺利结束，没有异常报错内容。`}
             </pre>
           </div>
 
@@ -101,7 +102,7 @@ export const JobDetailDrawer: React.FC<Props> = ({ job, onClose }) => {
               </div>
               <div className="flex justify-between">
                 <span>技术退出码</span>
-                <span className="text-zinc-200">rc={job.rc} ({job.exit_meta.en_label})</span>
+                <span className="text-zinc-200">rc={job.rc} ({job.exit_meta?.en_label || "UNKNOWN"})</span>
               </div>
               <div className="flex justify-between">
                 <span>日志来源</span>

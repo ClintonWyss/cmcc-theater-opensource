@@ -78,7 +78,7 @@ export const HealthJobsPage: React.FC<Props> = ({ data, busyAction, onRunHealthc
               type="button"
               data-testid="run-healthcheck-btn"
               disabled={busyAction !== null}
-              onClick={onRunHealthcheck}
+              onClick={() => void onRunHealthcheck()}
               className="inline-flex items-center gap-1.5 rounded border border-emerald-500/35 bg-emerald-500/15 px-3 py-1 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/25 disabled:opacity-45"
             >
               <Play className="h-3 w-3" strokeWidth={1.75} />
@@ -187,35 +187,43 @@ export const HealthJobsPage: React.FC<Props> = ({ data, busyAction, onRunHealthc
               </tr>
             </thead>
             <tbody className="divide-y divide-hairline/70">
-              {data.jobs.map((job) => (
-                <tr
-                  key={job.id}
-                  data-testid={`job-row-${job.id}`}
-                  data-rc={job.rc}
-                  onClick={() => setSelectedJob(job)}
-                  className="cursor-pointer transition hover:bg-surface-2/60"
-                >
-                  <td className="py-2.5 pr-4 font-mono text-zinc-500 tabular-nums">#{job.id}</td>
-                  <td className="py-2.5 pr-4 font-medium text-zinc-200">
-                    {job.display_name || job.name}
-                  </td>
-                  <td className="py-2.5 pr-4 font-mono text-zinc-400 tabular-nums">
-                    {formatTimeShort(job.ended_at)}
-                  </td>
-                  <td className="py-2.5 pr-4 font-mono text-zinc-300 tabular-nums">
-                    {job.seconds.toFixed(2)} 秒
-                  </td>
-                  <td className="py-2.5 pr-4">
-                    <ExitCodeBadge meta={job.exit_meta} />
-                  </td>
-                  <td className="max-w-xs truncate py-2.5 pr-4 text-[11px] text-zinc-500">
-                    {job.err_tail || "—"}
-                  </td>
-                  <td className="py-2.5 text-right text-zinc-500">
-                    <ChevronRight className="ml-auto h-4 w-4" strokeWidth={1.5} />
+              {data.jobs.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-6 text-center text-xs text-zinc-500">
+                    当前暂无历史运行记录，完成一次在线体检或等待定时任务后会在这里展示。
                   </td>
                 </tr>
-              ))}
+              ) : (
+                data.jobs.map((job) => (
+                  <tr
+                    key={job.id}
+                    data-testid={`job-row-${job.id}`}
+                    data-rc={job.rc}
+                    onClick={() => setSelectedJob(job)}
+                    className="cursor-pointer transition hover:bg-surface-2/60"
+                  >
+                    <td className="py-2.5 pr-4 font-mono text-zinc-500 tabular-nums">#{job.id}</td>
+                    <td className="py-2.5 pr-4 font-medium text-zinc-200">
+                      {job.display_name || job.name}
+                    </td>
+                    <td className="py-2.5 pr-4 font-mono text-zinc-400 tabular-nums">
+                      {formatTimeShort(job.ended_at)}
+                    </td>
+                    <td className="py-2.5 pr-4 font-mono text-zinc-300 tabular-nums">
+                      {job.seconds.toFixed(2)} 秒
+                    </td>
+                    <td className="py-2.5 pr-4">
+                      <ExitCodeBadge meta={job.exit_meta} />
+                    </td>
+                    <td className="max-w-xs truncate py-2.5 pr-4 text-[11px] text-zinc-500">
+                      {job.err_tail || "—"}
+                    </td>
+                    <td className="py-2.5 text-right text-zinc-500">
+                      <ChevronRight className="ml-auto h-4 w-4" strokeWidth={1.5} />
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>

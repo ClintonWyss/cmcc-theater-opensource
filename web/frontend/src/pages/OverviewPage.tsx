@@ -27,29 +27,39 @@ export const OverviewPage: React.FC<Props> = ({ data }) => {
     {
       label: "影片库已同步数量",
       value: data.strm_publish.total_strm.toLocaleString(),
-      sub: `含 ${data.strm_publish.placeholders} 集未播预告 · 影片库更新同步正常`,
+      sub: `含 ${data.strm_publish.placeholders} 集未播预告 · ${data.strm_publish_paused ? "影片库更新同步已暂停保护" : "影片库更新同步正常"}`,
       status: data.strm_publish_paused ? "error" : "ok",
       icon: FileCode2,
     },
     {
       label: "播放线路自动检测",
       value: data.p0_probe.latency_ms > 0 ? `${data.p0_probe.latency_ms} ms` : "--",
-      sub: `${formatRelativeAge(data.p0_probe.checked_at)}检测可正常看片 · 零占家庭上传`,
-      status: data.p0_probe.ok ? "ok" : "error",
+      sub:
+        data.p0_probe.checked_at > 0
+          ? `${formatRelativeAge(data.p0_probe.checked_at)}检测可正常看片 · 零占家庭上传`
+          : "暂无检测记录 · 等待首次自动检测",
+      status: data.p0_probe.ok ? "ok" : data.p0_probe.checked_at > 0 ? "error" : "warn",
       icon: Gauge,
     },
     {
       label: "30 天片库可播抽测",
       value: `${data.content_audit.coverage_pct.toFixed(1)}%`,
-      sub: `已抽测 ${data.content_audit.audited_total.toLocaleString()} 部 · ${data.content_audit.restricted_count} 部待自动换源`,
-      status: data.content_audit.restricted_count > 10 ? "warn" : "ok",
+      sub:
+        data.content_audit.audited_total > 0
+          ? `已抽测 ${data.content_audit.audited_total.toLocaleString()} 部 · ${data.content_audit.restricted_count} 部待自动换源`
+          : "尚无片库可播抽测记录",
+      status:
+        data.content_audit.audited_total === 0 || data.content_audit.restricted_count > 10 ? "warn" : "ok",
       icon: CheckCircle2,
     },
     {
       label: "配置与数据加密备份",
       value: `${data.backup.size_mb.toFixed(2)} MB`,
-      sub: `${data.backup.cipher} · ${formatRelativeAge(data.backup.last_export_at)}备份`,
-      status: "ok",
+      sub:
+        data.backup.last_export_at > 0
+          ? `${data.backup.cipher} · ${formatRelativeAge(data.backup.last_export_at)}备份`
+          : `${data.backup.cipher} · 暂无备份记录`,
+      status: data.backup.last_export_at > 0 ? "ok" : "warn",
       icon: Archive,
     },
   ];
@@ -112,20 +122,26 @@ export const OverviewPage: React.FC<Props> = ({ data }) => {
             <span className="text-[11px] text-zinc-500">每 5 分钟自动检查</span>
           </div>
           <div className="space-y-2">
-            {Object.entries(data.p0_probe.checks).map(([key, chk]) => (
-              <div
-                key={key}
-                className="flex items-center justify-between gap-3 rounded border border-hairline bg-carbon px-3 py-2"
-              >
-                <div className="flex items-center gap-2">
-                  <span
-                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${chk.ok ? "bg-emerald-500" : "bg-red-500"}`}
-                  />
-                  <span className="text-xs text-zinc-200">{PROBE_KEY_LABELS[key] || key}</span>
-                </div>
-                <span className="truncate text-[11px] text-zinc-400">{chk.detail}</span>
+            {Object.keys(data.p0_probe.checks).length === 0 ? (
+              <div className="rounded border border-hairline bg-carbon px-3 py-4 text-center text-xs text-zinc-500">
+                暂无线路检测明细，等待下一次自动检测。
               </div>
-            ))}
+            ) : (
+              Object.entries(data.p0_probe.checks).map(([key, chk]) => (
+                <div
+                  key={key}
+                  className="flex items-center justify-between gap-3 rounded border border-hairline bg-carbon px-3 py-2"
+                >
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${chk.ok ? "bg-emerald-500" : "bg-red-500"}`}
+                    />
+                    <span className="text-xs text-zinc-200">{PROBE_KEY_LABELS[key] || key}</span>
+                  </div>
+                  <span className="truncate text-[11px] text-zinc-400">{chk.detail}</span>
+                </div>
+              ))
+            )}
           </div>
         </div>
 

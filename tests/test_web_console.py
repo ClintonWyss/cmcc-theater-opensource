@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import pathlib
+import re
 import sys
 import tempfile
 import unittest
@@ -279,6 +280,566 @@ class TestWebConsoleAPI(unittest.TestCase):
         self.assertEqual(idx.status_code, 200)
         self.assertIn("text/html", idx.headers.get("content-type", ""))
         self.assertIn("id=\"root\"", idx.text)
+
+
+FRONTEND_SRC = REPO_ROOT / "web" / "frontend" / "src"
+FEATURE_MAP_PATH = REPO_ROOT / "FEATURE_MAP.md"
+EMOJI_STRICT_RE = re.compile(
+    "[\U0001F000-\U0001FAFF\u2600-\u27BF\u2300-\u23FF\u2B00-\u2BFF\u20E3\uFE0F\u200D]"
+)
+
+_DYNAMIC_TESTID_DECLS = {
+    "nav-media": ("nav-${item.id}", "media"),
+    "nav-health": ("nav-${item.id}", "health"),
+    "nav-config": ("nav-${item.id}", "config"),
+    "health-group-core": ("health-group-${dom.id}", "core"),
+    "health-group-library": ("health-group-${dom.id}", "library"),
+    "health-group-ops": ("health-group-${dom.id}", "ops"),
+    "health-group-platform": ("health-group-${dom.id}", "platform"),
+    "health-filter-all": ("health-filter-${id}", "all"),
+    "health-filter-warn": ("health-filter-${id}", "warn"),
+    "config-tab-gateway": ("config-tab-${grp.id}", "gateway"),
+    "config-tab-extensions": ("config-tab-${grp.id}", "extensions"),
+    "cfg-input-FT_TMDB_API_KEY": ("cfg-input-${item.key}", "FT_TMDB_API_KEY"),
+    "job-row-*": ("job-row-${job.id}", None),
+    "media-filter-*": ("media-filter-${f.id}", None),
+}
+
+
+def _frontend_source_files() -> list[pathlib.Path]:
+    files: list[pathlib.Path] = []
+    for pattern in ("*.ts", "*.tsx", "*.css"):
+        files.extend(sorted(FRONTEND_SRC.rglob(pattern)))
+    return files
+
+
+def _feature_map_selectors() -> set[str]:
+    text = FEATURE_MAP_PATH.read_text(encoding="utf-8")
+    section = text.split("## 1.", 1)[1].split("## 2.", 1)[0]
+    tokens: set[str] = set()
+    for line in section.splitlines():
+        if not line.strip().startswith("|"):
+            continue
+        cols = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cols) < 5 or "View / Flow" in cols[0] or "Entry Component" in cols[1]:
+            continue
+        if set(cols[0]) <= {"-", ":", " "}:
+            continue
+        for col in (cols[2], cols[3]):
+            for tok in re.findall(r"`([^`]+)`", col):
+                if tok in {"overview", "mv_endpoint", "dav_endpoint", "data-testid"}:
+                    continue
+                if re.fullmatch(r"[a-z][a-z0-9-]*(?:\*)?", tok):
+                    tokens.add(tok)
+    return tokens
+
+
+def _extract_async_handler(src: str, name: str) -> str:
+    match = re.search(rf"const {re.escape(name)} = async[\s\S]*?\n  \}};", src)
+    if not match:
+        raise AssertionError(f"Could not locate async handler {name}")
+    return match.group(0)
+
+
+class TestFrontendStaticContract(unittest.TestCase):
+    def test_feature_map_testids_complete_and_unique(self):
+        selectors = _feature_map_selectors()
+        self.assertGreaterEqual(len(selectors), 30, f"Unexpectedly few selectors parsed: {sorted(selectors)}")
+        src_text = "\n".join(p.read_text(encoding="utf-8") for p in _frontend_source_files())
+        missing = []
+        duplicated = []
+        for token in sorted(selectors):
+            if token in _DYNAMIC_TESTID_DECLS:
+                decl, _anchor = _DYNAMIC_TESTID_DECLS[token]
+                needle = "data-testid={`" + decl + "`}"
+            else:
+                needle = f'data-testid="{token}"'
+            count = src_text.count(needle)
+            if count == 0:
+                missing.append(token)
+            elif count > 1:
+                duplicated.append(f"{token} x{count}")
+        self.assertEqual(missing, [], f"FEATURE_MAP testids missing from frontend source: {missing}")
+        self.assertEqual(duplicated, [], f"Duplicate data-testid declarations: {duplicated}")
+        literal_decls = re.findall(r'data-testid="([^"]+)"', src_text)
+        self.assertEqual(len(literal_decls), len(set(literal_decls)), "Duplicate literal data-testid values")
+
+    def test_frontend_src_zero_emoji_strict(self):
+        targets = _frontend_source_files() + [
+            REPO_ROOT / "web" / "frontend" / "index.html",
+            REPO_ROOT / "web" / "e2e" / "verify_and_capture.py",
+        ]
+        actual_hits: list[str] = []
+        escape_hits: list[str] = []
+        for path in targets:
+            text = path.read_text(encoding="utf-8")
+            for match in EMOJI_STRICT_RE.finditer(text):
+                line = text.count("\n", 0, match.start()) + 1
+                actual_hits.append(f"{path.relative_to(REPO_ROOT)}:{line}:U+{ord(match.group(0)):04X}")
+            if path.suffix in {".ts", ".tsx", ".css"} or path.name == "index.html":
+                for match in re.finditer(r"\\u(?:20[eE]3|[fF][eE]0[fF]|200[dD]|2600|27[fF][fF])", text):
+                    line = text.count("\n", 0, match.start()) + 1
+                    escape_hits.append(f"{path.relative_to(REPO_ROOT)}:{line}")
+        self.assertEqual(actual_hits, [], f"Forbidden Emoji characters found: {actual_hits}")
+        self.assertEqual(escape_hits, [], f"Forbidden Emoji escape sequences found: {escape_hits}")
+
+    def test_frontend_no_dangerous_html_or_console_logging(self):
+        src_text = "\n".join(p.read_text(encoding="utf-8") for p in _frontend_source_files())
+        for pattern in (
+            "dangerouslySetInnerHTML",
+            "innerHTML",
+            "outerHTML",
+            "document.write",
+            "eval(",
+            "new Function(",
+            "window.open(",
+        ):
+            self.assertNotIn(pattern, src_text, f"Dangerous frontend pattern present: {pattern}")
+        self.assertIsNone(
+            re.search(r"console\.(?:log|error|warn|info|debug)\s*\(", src_text),
+            "Frontend must not write to console",
+        )
+
+    def test_frontend_secret_masking_contract(self):
+        login = (FRONTEND_SRC / "components" / "LoginView.tsx").read_text(encoding="utf-8")
+        self.assertIn('data-testid="login-password"', login)
+        self.assertRegex(login, r'data-testid="login-password"[\s\S]{0,160}?type="password"')
+        self.assertIn("session.demo_hint &&", login)
+        cfg = (FRONTEND_SRC / "pages" / "ConfigGatewayPage.tsx").read_text(encoding="utf-8")
+        self.assertIn('type={item.is_secret ? "password" : "text"}', cfg)
+        self.assertIn('value={draft[item.key] ?? ""}', cfg)
+        self.assertNotIn(">{item.value}", cfg)
+        self.assertNotIn("demo-preview-2026", login + cfg)
+
+    def test_frontend_async_handlers_catch_rejections(self):
+        app_src = (FRONTEND_SRC / "App.tsx").read_text(encoding="utf-8")
+        for name in (
+            "handleLogout",
+            "handleRunHealthcheck",
+            "handleVodSearch",
+            "handleRelayStatusCheck",
+            "handleSaveConfig",
+            "handleRenderNginx",
+            "handleToggleDemoBreaker",
+        ):
+            block = _extract_async_handler(app_src, name)
+            self.assertIn("catch", block, f"{name} must catch rejected promises")
+        self.assertRegex(app_src, r"api\s*\.\s*getSession\(\)[\s\S]{0,600}?\.catch\(")
+        self.assertIn("bootError", app_src)
+        cfg = (FRONTEND_SRC / "pages" / "ConfigGatewayPage.tsx").read_text(encoding="utf-8")
+        for name in ("handleSave", "handleRender"):
+            self.assertIn("catch", _extract_async_handler(cfg, name), f"{name} must catch rejected promises")
+        media = (FRONTEND_SRC / "pages" / "MediaPipelinePage.tsx").read_text(encoding="utf-8")
+        self.assertIn("catch", _extract_async_handler(media, "submitSearch"))
+
+    def test_frontend_empty_and_loading_states_present(self):
+        src_text = "\n".join(p.read_text(encoding="utf-8") for p in _frontend_source_files())
+        for token in (
+            'data-testid="poster-wall-empty"',
+            "正在加载当前页面数据...",
+            "当前页面暂无数据",
+            "当前暂无历史运行记录",
+            "暂无线路检测明细",
+            "当前没有可展示的配置项",
+            "当前筛选条件下暂无影片记录",
+            "当前暂无排队或进行中的中转同步任务",
+            "近期没有异常提醒",
+        ):
+            self.assertIn(token, src_text, f"Missing empty/loading state token: {token}")
+
+    def test_frontend_honest_unknown_loading_states(self):
+        topbar = (FRONTEND_SRC / "components" / "TopBar.tsx").read_text(encoding="utf-8")
+        self.assertNotIn("overview ? overview.system_online : true", topbar)
+        self.assertNotIn("overview?.p0_probe.ok ?? true", topbar)
+        self.assertIn("状态加载中", topbar)
+        self.assertIn("待检测", topbar)
+        overview = (FRONTEND_SRC / "pages" / "OverviewPage.tsx").read_text(encoding="utf-8")
+        self.assertIn('data.backup.last_export_at > 0 ? "ok" : "warn"', overview)
+        self.assertIn("data.content_audit.audited_total === 0", overview)
+        self.assertIn("data.p0_probe.checked_at > 0", overview)
+        self.assertIn("已暂停保护", overview)
+
+    def test_frontend_live_filter_tabs_have_no_ghost_tabs(self):
+        media = (FRONTEND_SRC / "pages" / "MediaPipelinePage.tsx").read_text(encoding="utf-8")
+        self.assertIn('data.mode === "live"', media)
+        self.assertIn("available.filter((st) => data.media_items.some((m) => m.status === st))", media)
+
+    def test_frontend_nav_domain_and_config_anchors(self):
+        sidebar = (FRONTEND_SRC / "components" / "Sidebar.tsx").read_text(encoding="utf-8")
+        for nav_id in ("overview", "media", "health", "config"):
+            self.assertIn(f'id: "{nav_id}"', sidebar)
+        health = (FRONTEND_SRC / "pages" / "HealthJobsPage.tsx").read_text(encoding="utf-8")
+        for domain in ("core", "library", "ops", "platform"):
+            self.assertIn(f'id: "{domain}"', health)
+        self.assertIn("系统 53 项体检", health)
+        config_backend = (REPO_ROOT / "web" / "backend" / "config_service.py").read_text(encoding="utf-8")
+        for gid in ("gateway", "extensions"):
+            self.assertIn(f'"{gid}"', config_backend)
+        self.assertIn('"FT_TMDB_API_KEY"', config_backend)
+
+    def test_frontend_index_html_contract(self):
+        html = (REPO_ROOT / "web" / "frontend" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('lang="zh-CN"', html)
+        self.assertIn('id="root"', html)
+        self.assertIn("/src/main.tsx", html)
+        self.assertIsNone(EMOJI_STRICT_RE.search(html))
+
+    def test_frontend_no_hardcoded_secrets_or_private_paths(self):
+        targets = _frontend_source_files() + [
+            REPO_ROOT / "web" / "frontend" / "index.html",
+            REPO_ROOT / "web" / "e2e" / "verify_and_capture.py",
+        ]
+        secret_re = re.compile(
+            r"(gh" + r"p_[A-Za-z0-9]{20,}|github_" + r"pat_[A-Za-z0-9_]{20,}|sk" + r"-[A-Za-z0-9]{20,}|"
+            r"AK" + r"IA[0-9A-Z]{16}|-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----|"
+            r"open\.feishu\.cn/open-apis/bot/v2/hook/[A-Za-z0-9-]+|"
+            r"api\.telegram\.org/bot\d+:[A-Za-z0-9_-]+)"
+        )
+        private_re = re.compile(r"/Us" + r"ers/[A-Za-z0-9._-]+/|/vol" + r"1/1000")
+        hits: list[str] = []
+        for path in targets:
+            text = path.read_text(encoding="utf-8")
+            for idx, line in enumerate(text.splitlines(), 1):
+                if secret_re.search(line) or private_re.search(line):
+                    hits.append(f"{path.relative_to(REPO_ROOT)}:{idx}")
+        self.assertEqual(hits, [], f"Secret/private path pattern in frontend: {hits}")
+        src_text = "\n".join(p.read_text(encoding="utf-8") for p in _frontend_source_files())
+        self.assertNotIn("demo-preview-2026", src_text)
+
+    def test_frontend_api_client_error_detail_handling(self):
+        api_src = (FRONTEND_SRC / "api.ts").read_text(encoding="utf-8")
+        self.assertIn("提交的参数格式不正确，请检查后重试", api_src)
+        self.assertIn("请求失败（HTTP ${res.status}）", api_src)
+        self.assertIn("Array.isArray(raw)", api_src)
+        self.assertIn("err.status = res.status", api_src)
+
+
+@unittest.skipUnless(HAS_FASTAPI, "FastAPI/httpx installed only in .venv runtime")
+class TestWebConsoleBoundaryHardening(unittest.TestCase):
+    def setUp(self):
+        from web.backend import auth as _auth
+
+        _auth.reset_login_rate_limiter()
+        demo_provider.reset_demo_state()
+        config_service.reset_demo_overrides()
+        self._env_patch = mock.patch.dict(
+            os.environ,
+            {
+                "FT_WEB_DEMO_MODE": "true",
+                "FT_WEB_ADMIN_USER": "admin",
+                "FT_WEB_ADMIN_PASSWORD": "",
+                "FT_WEB_SESSION_SECRET": "unit-test-ephemeral-signing-key-2026",
+            },
+            clear=False,
+        )
+        self._env_patch.start()
+        self.client = TestClient(web_app)
+
+    def tearDown(self):
+        self._env_patch.stop()
+        from web.backend import auth as _auth
+
+        _auth.reset_login_rate_limiter()
+        demo_provider.reset_demo_state()
+        config_service.reset_demo_overrides()
+
+    def _login_demo(self) -> None:
+        resp = self.client.post(
+            "/api/auth/login",
+            json={"username": "admin", "password": "demo-preview-2026"},
+        )
+        self.assertEqual(resp.status_code, 200)
+
+    def test_spa_fallback_does_not_leak_api_404_or_source(self):
+        for path in ("/api", "/api/", "/api/unknown-route"):
+            resp = self.client.get(path)
+            self.assertEqual(resp.status_code, 404, path)
+            self.assertIn("application/json", resp.headers.get("content-type", ""))
+            self.assertEqual(resp.json()["detail"], "API endpoint not found")
+            self.assertNotIn('id="root"', resp.text)
+        for path in ("/dashboard/media/42", "/web/backend/main.py", "/.env", "/%2e%2e/web/backend/main.py"):
+            resp = self.client.get(path)
+            self.assertEqual(resp.status_code, 200, path)
+            self.assertIn("text/html", resp.headers.get("content-type", ""))
+            self.assertIn('id="root"', resp.text)
+            self.assertNotIn("FastAPI server for CMCC", resp.text)
+            self.assertNotIn("FT_WEB_ADMIN_PASSWORD=", resp.text)
+
+    def test_security_cookie_headers_and_static_asset_404(self):
+        resp = self.client.post(
+            "/api/auth/login",
+            json={"username": "admin", "password": "demo-preview-2026"},
+        )
+        self.assertEqual(resp.status_code, 200)
+        set_cookie = resp.headers.get("set-cookie", "")
+        self.assertIn("ft_web_session=", set_cookie)
+        self.assertIn("HttpOnly", set_cookie)
+        self.assertIn("SameSite=lax", set_cookie)
+        self.assertIn("Path=/", set_cookie)
+        self.assertIn("Max-Age=43200", set_cookie)
+        self.assertNotIn("demo-preview-2026", resp.text)
+        cookie_value = set_cookie.split("ft_web_session=", 1)[1].split(";", 1)[0]
+        self.assertNotIn(cookie_value, resp.text)
+
+        out = self.client.post("/api/auth/logout")
+        self.assertEqual(out.status_code, 200)
+        clear_cookie = out.headers.get("set-cookie", "")
+        self.assertIn("Max-Age=0", clear_cookie)
+        self.assertIn("HttpOnly", clear_cookie)
+
+        unauth = self.client.get("/api/overview")
+        self.assertEqual(unauth.status_code, 401)
+        self.assertIn("application/json", unauth.headers.get("content-type", ""))
+        self.assertIn("登录状态已失效", unauth.json()["detail"])
+        self.assertNotIn("Traceback", unauth.text)
+
+        asset = self.client.get("/assets/does-not-exist-12345.js")
+        self.assertEqual(asset.status_code, 404)
+        self.assertIn("application/json", asset.headers.get("content-type", ""))
+        self.assertNotIn('id="root"', asset.text)
+
+    def test_unauthenticated_mutations_all_rejected_401(self):
+        cases = [
+            ("POST", "/api/actions/healthcheck", None),
+            ("POST", "/api/actions/vod", {"action": "search", "title": "星海纪元"}),
+            ("POST", "/api/actions/strm-publish", None),
+            ("POST", "/api/actions/relay", {"dry_run": True}),
+            ("POST", "/api/actions/pilot", {"enabled": True}),
+            ("POST", "/api/actions/render-nginx", None),
+            ("PUT", "/api/config", {"updates": {"FT_MV_DOMAIN": "mv.example.com"}}),
+            ("POST", "/api/demo/circuit-breaker", {"enabled": True}),
+        ]
+        for method, path, body in cases:
+            resp = self.client.request(method, path, json=body) if body is not None else self.client.request(method, path)
+            self.assertEqual(resp.status_code, 401, path)
+            self.assertIn("登录状态已失效", resp.json().get("detail", ""))
+        self.assertIsNone(demo_provider.get_demo_overview()["strm_publish_paused"])
+
+    def test_demo_circuit_breaker_toggle_and_live_404_boundary(self):
+        self._login_demo()
+        on = self.client.post("/api/demo/circuit-breaker", json={"enabled": True})
+        self.assertEqual(on.status_code, 200)
+        self.assertTrue(on.json()["strm_publish_paused"])
+        paused = self.client.get("/api/overview").json()["strm_publish_paused"]
+        self.assertIsNotNone(paused)
+        self.assertIn("ft_strm_guard.py", paused["recovery_cmd"])
+        off = self.client.post("/api/demo/circuit-breaker", json={"enabled": False})
+        self.assertFalse(off.json()["strm_publish_paused"])
+        self.assertIsNone(self.client.get("/api/overview").json()["strm_publish_paused"])
+
+        from web.backend import auth
+
+        auth.reset_login_rate_limiter()
+        with mock.patch.dict(
+            os.environ,
+            {
+                "FT_WEB_DEMO_MODE": "false",
+                "FT_WEB_ADMIN_PASSWORD": "LivePass$2026",
+                "FT_WEB_SESSION_SECRET": "unit-test-ephemeral-signing-key-2026",
+            },
+            clear=False,
+        ):
+            live = TestClient(web_app)
+            self.assertEqual(live.post("/api/demo/circuit-breaker", json={"enabled": True}).status_code, 401)
+            login = live.post("/api/auth/login", json={"username": "admin", "password": "LivePass$2026"})
+            self.assertEqual(login.status_code, 200)
+            blocked = live.post("/api/demo/circuit-breaker", json={"enabled": True})
+            self.assertEqual(blocked.status_code, 404)
+            self.assertIn("演示模式", blocked.json()["detail"])
+
+    def test_demo_live_session_token_mode_isolation(self):
+        from web.backend import auth
+
+        demo_token = auth.create_session_token("admin")
+        self.assertTrue(auth.verify_session_token(demo_token))
+        with mock.patch.dict(
+            os.environ,
+            {
+                "FT_WEB_DEMO_MODE": "false",
+                "FT_WEB_ADMIN_PASSWORD": "LivePass$2026",
+                "FT_WEB_SESSION_SECRET": "unit-test-ephemeral-signing-key-2026",
+            },
+            clear=False,
+        ):
+            self.assertIsNone(auth.verify_session_token(demo_token))
+            live_token = auth.create_session_token("admin")
+            self.assertTrue(auth.verify_session_token(live_token))
+            live = TestClient(web_app)
+            live.cookies.set(auth.COOKIE_NAME, demo_token)
+            self.assertEqual(live.get("/api/overview").status_code, 401)
+            live.cookies.set(auth.COOKIE_NAME, live_token)
+            self.assertEqual(live.get("/api/overview").status_code, 200)
+        self.assertIsNone(auth.verify_session_token(live_token))
+
+    def test_validation_errors_return_clean_json_without_500(self):
+        self._login_demo()
+        bad_vod = self.client.post("/api/actions/vod", json={"action": "bogus", "title": "x"})
+        self.assertEqual(bad_vod.status_code, 422)
+        self.assertIsInstance(bad_vod.json().get("detail"), list)
+        missing_title = self.client.post("/api/actions/vod", json={"action": "search"})
+        self.assertEqual(missing_title.status_code, 422)
+        long_title = self.client.post("/api/actions/vod", json={"action": "search", "title": "片" * 121})
+        self.assertEqual(long_title.status_code, 422)
+        bad_cfg = self.client.put("/api/config", json={"updates": {"FT_UNKNOWN_KEY_XYZ": "1"}})
+        self.assertEqual(bad_cfg.status_code, 400)
+        self.assertIn("不支持的配置项", bad_cfg.json()["detail"])
+        bad_login = self.client.post("/api/auth/login", json={"username": "admin", "password": "x" * 257})
+        self.assertEqual(bad_login.status_code, 422)
+        for resp in (bad_vod, missing_title, long_title, bad_cfg, bad_login):
+            self.assertIn("application/json", resp.headers.get("content-type", ""))
+            self.assertNotIn("Traceback", resp.text)
+            self.assertNotIn("<html", resp.text.lower())
+
+    def test_live_empty_state_is_honest_unknown_and_no_fabricated_ok(self):
+        from web.backend import auth
+
+        auth.reset_login_rate_limiter()
+        with tempfile.TemporaryDirectory() as td:
+            tdp = pathlib.Path(td)
+            (tdp / "_fill").mkdir()
+            (tdp / "data").mkdir()
+            env = {
+                "FT_WEB_DEMO_MODE": "false",
+                "FT_WEB_ADMIN_USER": "admin",
+                "FT_WEB_ADMIN_PASSWORD": "LivePass$2026",
+                "FT_WEB_SESSION_SECRET": "unit-test-ephemeral-signing-key-2026",
+                "FT_BASE_DIR": td,
+                "FT_STATE_DIR": str(tdp / "_fill"),
+                "FT_DATA_DIR": str(tdp / "data"),
+                "FT_ENV_FILE": str(tdp / ".env"),
+                "FT_NGINX_OUT_DIR": str(tdp / "nginx"),
+            }
+            with mock.patch.dict(os.environ, env, clear=False):
+                live = TestClient(web_app)
+                self.assertEqual(
+                    live.post("/api/auth/login", json={"username": "admin", "password": "LivePass$2026"}).status_code,
+                    200,
+                )
+                ov = live.get("/api/overview").json()
+                self.assertEqual(ov["mode"], "live")
+                self.assertFalse(ov["system_online"])
+                self.assertFalse(ov["p0_probe"]["ok"])
+                self.assertEqual(ov["p0_probe"]["checks"], {})
+                statuses = {n["id"]: n["status"] for n in ov["topology"]["nodes"]}
+                for nid in ("pansou", "openlist", "casx", "nginx", "cdn139", "strm"):
+                    self.assertEqual(statuses[nid], "unknown", nid)
+                self.assertEqual(statuses["pilot"], "idle")
+                media = live.get("/api/media").json()
+                self.assertEqual(media["media_items"], [])
+                self.assertEqual(media["relay_queue"], [])
+                hj = live.get("/api/health-jobs").json()
+                self.assertEqual(hj["checks"], [])
+                self.assertEqual(hj["counts"]["total"], 0)
+                self.assertEqual(hj["jobs"], [])
+                self.assertNotIn("demo_configured_tmdb_key", live.get("/api/config").text)
+
+    def test_live_host_only_actions_fail_closed_with_host_cli_guide(self):
+        from web.backend import auth
+
+        auth.reset_login_rate_limiter()
+        with tempfile.TemporaryDirectory() as td:
+            tdp = pathlib.Path(td)
+            (tdp / "_fill").mkdir()
+            (tdp / "data").mkdir()
+            env = {
+                "FT_WEB_DEMO_MODE": "false",
+                "FT_WEB_ADMIN_USER": "admin",
+                "FT_WEB_ADMIN_PASSWORD": "LivePass$2026",
+                "FT_WEB_SESSION_SECRET": "unit-test-ephemeral-signing-key-2026",
+                "FT_BASE_DIR": td,
+                "FT_STATE_DIR": str(tdp / "_fill"),
+                "FT_DATA_DIR": str(tdp / "data"),
+                "FT_ENV_FILE": str(tdp / ".env"),
+                "FT_NGINX_OUT_DIR": str(tdp / "nginx"),
+            }
+            with mock.patch.dict(os.environ, env, clear=False):
+                live = TestClient(web_app)
+                self.assertEqual(
+                    live.post("/api/auth/login", json={"username": "admin", "password": "LivePass$2026"}).status_code,
+                    200,
+                )
+                cases = [
+                    ("/api/actions/strm-publish", None, "ft_strm_publish.py"),
+                    ("/api/actions/pilot", {"enabled": True}, "docker-compose.playback-pilot.yml"),
+                    ("/api/actions/relay", {"dry_run": False}, "ft_relay_pipeline.py"),
+                    ("/api/actions/vod", {"action": "enqueue", "title": "星海纪元"}, "ft_feishu_vod.py"),
+                    ("/api/actions/vod", {"action": "delete", "title": "星海纪元", "confirm": True}, "ft_feishu_vod.py"),
+                ]
+                for path, body, needle in cases:
+                    resp = live.post(path, json=body) if body is not None else live.post(path)
+                    self.assertEqual(resp.status_code, 200, path)
+                    payload = resp.json()
+                    self.assertEqual(payload["rc"], 78, path)
+                    self.assertEqual(payload["exit_meta"]["en_label"], "SAFETY_BLOCKED")
+                    self.assertIn(needle, payload["stderr"])
+                    self.assertIsNone(EMOJI_STRICT_RE.search(json.dumps(payload, ensure_ascii=False)))
+
+    def test_config_secret_never_echoed_and_placeholder_noop(self):
+        self._login_demo()
+        cfg_resp = self.client.get("/api/config")
+        self.assertEqual(cfg_resp.status_code, 200)
+        self.assertNotIn("demo_configured_tmdb_key", cfg_resp.text)
+        flat = {it["key"]: it for grp in cfg_resp.json()["groups"] for it in grp["items"]}
+        secret = flat["FT_TMDB_API_KEY"]
+        self.assertTrue(secret["is_secret"])
+        self.assertEqual(secret["value"], config_service.MASK_PLACEHOLDER)
+        self.assertTrue(secret["configured"])
+
+        placeholder_put = self.client.put(
+            "/api/config",
+            json={"updates": {"FT_TMDB_API_KEY": config_service.MASK_PLACEHOLDER}},
+        )
+        self.assertEqual(placeholder_put.status_code, 200)
+        self.assertEqual(placeholder_put.json()["updated"], [])
+
+        new_secret = "unit-test-new-secret-value-2026"
+        upd = self.client.put("/api/config", json={"updates": {"FT_TMDB_API_KEY": new_secret}})
+        self.assertEqual(upd.status_code, 200)
+        self.assertIn("FT_TMDB_API_KEY", upd.json()["updated"])
+        self.assertNotIn(new_secret, upd.text)
+        after = self.client.get("/api/config")
+        self.assertNotIn(new_secret, after.text)
+        flat_after = {it["key"]: it for grp in after.json()["groups"] for it in grp["items"]}
+        self.assertEqual(flat_after["FT_TMDB_API_KEY"]["value"], config_service.MASK_PLACEHOLDER)
+        self.assertNotIn(new_secret, json.dumps(after.json(), ensure_ascii=False))
+
+    def test_login_rate_limit_429_retry_after_and_recovery(self):
+        from web.backend import auth
+
+        auth.reset_login_rate_limiter()
+        with mock.patch.dict(
+            os.environ,
+            {
+                "FT_WEB_LOGIN_MAX_ATTEMPTS": "3",
+                "FT_WEB_LOGIN_LOCKOUT_SEC": "10",
+                "FT_WEB_LOGIN_WINDOW_SEC": "60",
+            },
+            clear=False,
+        ):
+            auth.reset_login_rate_limiter()
+            codes = []
+            for idx in range(3):
+                resp = self.client.post(
+                    "/api/auth/login",
+                    json={"username": "admin", "password": f"wrong-{idx}"},
+                )
+                codes.append(resp.status_code)
+                if resp.status_code == 429:
+                    self.assertGreaterEqual(int(resp.headers.get("retry-after", "0")), 1)
+                    self.assertIn("登录失败次数过多", resp.json()["detail"])
+            self.assertEqual(codes[:2], [401, 401])
+            self.assertEqual(codes[2], 429)
+            locked = self.client.post(
+                "/api/auth/login",
+                json={"username": "admin", "password": "demo-preview-2026"},
+            )
+            self.assertEqual(locked.status_code, 429)
+            auth.reset_login_rate_limiter()
+            ok = self.client.post(
+                "/api/auth/login",
+                json={"username": "admin", "password": "demo-preview-2026"},
+            )
+            self.assertEqual(ok.status_code, 200)
 
 
 if __name__ == "__main__":

@@ -26,10 +26,15 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
     }
   }
   if (!res.ok) {
-    const detail =
-      typeof data === "object" && data !== null && "detail" in data
-        ? String((data as { detail: unknown }).detail)
-        : `HTTP ${res.status}`;
+    let detail = `请求失败（HTTP ${res.status}）`;
+    if (typeof data === "object" && data !== null && "detail" in data) {
+      const raw = (data as { detail: unknown }).detail;
+      if (typeof raw === "string" && raw.trim()) {
+        detail = raw;
+      } else if (Array.isArray(raw)) {
+        detail = "提交的参数格式不正确，请检查后重试";
+      }
+    }
     const err = new Error(detail) as Error & { status?: number };
     err.status = res.status;
     throw err;
