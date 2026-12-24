@@ -1,6 +1,8 @@
 # ==============================================================================
 # CMCC Cloud Theater — Decoupled Background Worker (ft-worker)
 # Minimal Python 3.12 non-root runtime (no Node.js, no Docker socket)
+# Multi-arch: pure Python runtime on the official multi-arch Python base
+# (linux/amd64 and linux/arm64 via Buildx; no arch-specific binaries).
 # ==============================================================================
 
 FROM python:3.12-slim AS runtime
