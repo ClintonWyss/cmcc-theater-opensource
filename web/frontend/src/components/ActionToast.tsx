@@ -25,7 +25,7 @@ export const ActionToast: React.FC<Props> = ({ result, onDismiss }) => {
               {result.action_label || result.action}
             </span>
             <span className="font-mono text-[11px] text-zinc-500 tabular-nums">
-              耗时 {result.duration_sec.toFixed(2)} 秒
+              耗时 {(Number.isFinite(result.duration_sec) ? result.duration_sec : 0).toFixed(2)} 秒
             </span>
           </div>
           {result.stdout && (

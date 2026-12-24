@@ -45,12 +45,16 @@ export const MediaPipelinePage: React.FC<Props> = ({
   const [vodTitle, setVodTitle] = useState("");
 
   const statusTabs = useMemo(() => {
-    const supported =
+    const available: readonly MediaItem["status"][] =
       data.available_statuses && data.available_statuses.length > 0
         ? data.available_statuses
         : data.mode === "demo"
-          ? (["airing", "relaying", "stalled", "completed"] as const)
-          : (["relaying", "stalled", "archived"] as const);
+          ? ["airing", "relaying", "stalled", "completed"]
+          : [];
+    const supported =
+      data.mode === "live"
+        ? available.filter((st) => data.media_items.some((m) => m.status === st))
+        : available;
     return [
       { id: "all", label: STATUS_LABELS.all, count: data.media_items.length },
       ...supported.map((st) => ({
@@ -67,8 +71,13 @@ export const MediaPipelinePage: React.FC<Props> = ({
   );
 
   const submitSearch = async () => {
-    if (!vodTitle.trim()) return;
-    await onVodSearch(vodTitle.trim());
+    const title = vodTitle.trim();
+    if (!title) return;
+    try {
+      await onVodSearch(title);
+    } catch {
+      // 搜索失败的提示已由上层统一展示，这里避免未处理的 Promise 拒绝
+    }
   };
 
   return (

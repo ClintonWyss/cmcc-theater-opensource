@@ -19,9 +19,9 @@ export const TopBar: React.FC<Props> = ({
   onLogout,
   onToggleDemoBreaker,
 }) => {
-  const online = overview ? overview.system_online : true;
+  const online = overview ? overview.system_online : null;
   const latency = overview?.p0_probe.latency_ms ?? 0;
-  const p0Ok = overview?.p0_probe.ok ?? true;
+  const p0Ok = overview ? overview.p0_probe.ok : null;
   const budgetUsed = overview?.api139_budget.used ?? 0;
   const budgetLimit = overview?.api139_budget.limit ?? 15000;
   const budgetRemain = Math.max(0, budgetLimit - budgetUsed);
@@ -36,11 +36,11 @@ export const TopBar: React.FC<Props> = ({
         <div className="flex items-center gap-2 rounded border border-hairline bg-surface-1 px-2.5 py-1">
           <span
             className={`h-2 w-2 rounded-full ${
-              online ? "bg-emerald-500" : "bg-red-500"
+              online === null ? "bg-zinc-500" : online ? "bg-emerald-500" : "bg-red-500"
             }`}
           />
           <span className="text-[11px] font-medium text-zinc-200">
-            {online ? "系统运行正常" : "检测到异常"}
+            {online === null ? "状态加载中" : online ? "系统运行正常" : "检测到异常"}
           </span>
         </div>
 
@@ -52,10 +52,16 @@ export const TopBar: React.FC<Props> = ({
           <span className="text-[11px] text-zinc-400">播放线路检测</span>
           <span
             className={`font-mono text-[11px] font-medium tabular-nums ${
-              p0Ok ? "text-emerald-400" : "text-red-400"
+              p0Ok === null ? "text-zinc-400" : p0Ok ? "text-emerald-400" : "text-red-400"
             }`}
           >
-            {p0Ok ? (latency > 0 ? `正常 · ${latency} ms` : "正常") : "异常"}
+            {p0Ok === null
+              ? "待检测"
+              : p0Ok
+                ? latency > 0
+                  ? `正常 · ${latency} ms`
+                  : "正常"
+                : "异常"}
           </span>
         </div>
 
@@ -118,7 +124,7 @@ export const TopBar: React.FC<Props> = ({
               : "border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
           }`}
         >
-          {session.mode === "demo" ? "演示模式" : "正式运行"}
+          {session.mode === "demo" ? "演示模式" : "运行模式"}
         </span>
 
         <button

@@ -53,16 +53,22 @@ export const ConfigGatewayPage: React.FC<Props> = ({
         setNeedsRender(true);
       }
       setDirtyKeys(new Set());
+    } catch {
+      // 保存失败的详细原因由上层提示条统一展示，保留已修改标记方便重试
     } finally {
       setSaving(false);
     }
   };
 
   const handleRender = async () => {
-    const res = await onRenderNginx();
-    setRenderResult(res);
-    if (res.rc === 0) {
-      setNeedsRender(false);
+    try {
+      const res = await onRenderNginx();
+      setRenderResult(res);
+      if (res.rc === 0) {
+        setNeedsRender(false);
+      }
+    } catch {
+      // 生成失败的详细原因由上层提示条统一展示
     }
   };
 
@@ -124,7 +130,12 @@ export const ConfigGatewayPage: React.FC<Props> = ({
       </div>
 
       {/* Group Tabs + Config Form */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+      {data.groups.length === 0 ? (
+        <div className="rounded-lg border border-hairline bg-surface-1 px-4 py-8 text-center text-xs text-zinc-500">
+          当前没有可展示的配置项，请检查配置文件是否已正确加载后重试。
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         <div className="space-y-1.5 lg:col-span-3">
           {data.groups.map((grp) => {
             const active = grp.id === currentGroup?.id;
@@ -274,7 +285,8 @@ export const ConfigGatewayPage: React.FC<Props> = ({
             </div>
           )}
         </div>
-      </div>
+        </div>
+      )}
     </div>
   );
 };

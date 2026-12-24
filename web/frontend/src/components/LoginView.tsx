@@ -50,7 +50,7 @@ export const LoginView: React.FC<Props> = ({ session, onLogin }) => {
                 : "border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
             }`}
           >
-            {session.mode === "demo" ? "演示模式" : "正式运行"}
+            {session.mode === "demo" ? "演示模式" : "运行模式"}
           </span>
         </div>
 
