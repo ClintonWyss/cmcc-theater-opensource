@@ -27,7 +27,7 @@ from lib.ft_env import (
     openlist_dir as _env_openlist_dir,
     openlist_url as _env_openlist_url,
 )
-from lib.ft_safety import serial_api_request
+from lib.ft_safety import acquire_shared_lock, serial_api_request, shared_lock_path
 from lib.ft_guards import classify_api139, record_api139
 from lib.ft_naming import core_name, is_4k_source
 
@@ -46,7 +46,7 @@ DEAD_SHARE_FILE = os.path.join(PROJ, "_fill", "dead_shares_cache.json")
 STANDBY_FILE = os.path.join(PROJ, "_fill", "standby_sources.json")
 TMDB_CACHE_FILE = os.path.join(PROJ, "_fill", "tmdb_meta_cache.json")
 CB139_FILE = "/tmp/ft_139_circuit_breaker.json"
-OUTBOX_LOCK_FILE = "/tmp/ft_outbox.lock"
+OUTBOX_LOCK_FILE = shared_lock_path("ft_outbox.lock", create=False)
 
 
 def atomic_write_json(path, obj, mode=0o640):
@@ -244,9 +244,7 @@ class CasxClient:
             return ""
 
     def login(self, prev_bad_token=""):
-        lock_f = open("/tmp/casx_token_refresh.lock", "w")
-        try:
-            fcntl.flock(lock_f, fcntl.LOCK_EX)
+        with acquire_shared_lock("casx_token_refresh.lock", blocking=True):
             cur = self._read_cached()
             if cur and cur != prev_bad_token:
                 self._token = cur
@@ -272,12 +270,6 @@ class CasxClient:
             os.replace(tmp, self.token_file)
             self._token = tok
             return tok
-        finally:
-            try:
-                fcntl.flock(lock_f, fcntl.LOCK_UN)
-                lock_f.close()
-            except OSError:
-                pass
 
     @serial_api_request
     def request(self, method, path, data=None, timeout=180, _retry=True):

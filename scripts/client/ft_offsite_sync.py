@@ -51,7 +51,7 @@ BK = MIR / BK_REPO
 LOCAL_DAILY = BK / "daily"
 STATE = HD / "state" / "ft-offsite-sync.json"
 LOG = HD / "logs" / "ft-offsite-sync.log"
-LOCK_FILE = Path("/tmp/ft-offsite-sync.lock")
+LOCK_FILE = HD / "locks" / "ft-offsite-sync.lock"
 KEY = str(Path(os.environ.get("FT_NAS_SSH_KEY") or _CFG.get("nas_ssh_key") or (HOME / ".ssh" / "id_ed25519")).expanduser())
 NAS = str(os.environ.get("FT_NAS_SSH_TARGET") or _CFG.get("nas_user_host") or "")
 PORT = str(os.environ.get("FT_NAS_SSH_PORT") or _CFG.get("nas_ssh_port") or "22")
@@ -1053,6 +1053,7 @@ def main() -> int:
         return 0
     lk = None
     try:
+        LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
         lk = open(LOCK_FILE, "a+")
         fcntl.flock(lk.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:

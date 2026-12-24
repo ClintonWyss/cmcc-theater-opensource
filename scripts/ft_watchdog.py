@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import random
+import shlex
 import sqlite3
 import subprocess
 import sys
@@ -20,6 +21,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib.ft_preview_cache import cached_preview_batch
+from lib.ft_safety import shared_lock_path
 from lib.ft_common import (
     CasxClient,
     CircuitBreaker139,
@@ -582,7 +584,7 @@ def _main():
         subprocess.Popen(
             [
                 "bash", "-c",
-                f"flock -n /tmp/gapscan.lock python3 -u {PROJ}/scripts/ft_gapscan.py --round 4 "
+                f"flock -n {shlex.quote(shared_lock_path('gapscan.lock'))} python3 -u {PROJ}/scripts/ft_gapscan.py --round 4 "
                 f">> {PROJ}/gapscan.log 2>&1",
             ],
             start_new_session=True,
@@ -591,7 +593,7 @@ def _main():
     subprocess.Popen(
         [
             "bash", "-c",
-            f"flock -n /tmp/ft_multisrc.lock python3 -u {PROJ}/scripts/ft_multisrc.py --apply --limit 25 "
+            f"flock -n {shlex.quote(shared_lock_path('ft_multisrc.lock'))} python3 -u {PROJ}/scripts/ft_multisrc.py --apply --limit 25 "
             f">/dev/null 2>> {PROJ}/_fill/multisrc_err.log",
         ],
         start_new_session=True,
@@ -601,7 +603,7 @@ def _main():
         subprocess.Popen(
             [
                 "bash", "-c",
-                "flock -n /tmp/ft_watchdog_gov.lock bash -c '"
+                f"flock -n {shlex.quote(shared_lock_path('ft_watchdog_gov.lock'))} bash -c '"
                 f"python3 {PROJ}/scripts/ft_yeargate_post.py --minutes 60 >> {PROJ}/_fill/watchdog_gov.log 2>&1; "
                 f"python3 {PROJ}/scripts/ft_varietygate.py --audit --minutes 60 >> {PROJ}/_fill/watchdog_gov.log 2>&1; "
                 f"python3 {PROJ}/scripts/ft_unban.py --limit 30 >> {PROJ}/_fill/watchdog_gov.log 2>&1"

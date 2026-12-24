@@ -76,7 +76,7 @@ def pansou_search(kw, timeout=13):
 
 from lib.ft_guards import api139_budget_level, assert_leaf_media_dir, refresh_lsdir_and_wait, _fresh_terminal
 from lib.ft_clients import created_task_id, normalize_139_share_url
-from lib.ft_safety import mutation_lock
+from lib.ft_safety import SharedLockBusy, acquire_shared_lock, mutation_lock, shared_lock_path
 from lib.ft_common import VIDEO_EXTS
 from ft_multisrc import ranked_hits, title_matches, series_compatible
 from pathlib import Path
@@ -372,16 +372,22 @@ def build_missing_whitelist_pattern(min_ep_exclusive, max_ep_inclusive, sample_f
     return None
 
 
-SELF_LOCK = "/tmp/gapscan.self.lock"
+SELF_LOCK = shared_lock_path("gapscan.self.lock", create=False)
 
 
 def main():
-    lf = open(SELF_LOCK, "w")
+    lock_cm = acquire_shared_lock("gapscan.self.lock", timeout=0)
     try:
-        fcntl.flock(lf, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
+        lock_cm.__enter__()
+    except (SharedLockBusy, OSError):
         return 0
+    try:
+        return _main_locked()
+    finally:
+        lock_cm.__exit__(None, None, None)
 
+
+def _main_locked():
     if "--force" not in sys.argv and "--only" not in sys.argv:
         from lib.ft_safety import morning_pipeline_busy
         if schedule_tier() == "sleep" or morning_pipeline_busy():

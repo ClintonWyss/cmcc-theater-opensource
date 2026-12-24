@@ -29,13 +29,14 @@ from lib.ft_env import (
     openlist_url as _env_openlist_url,
 )
 from lib.ft_guards import classify_api139, record_api139
+from lib.ft_safety import shared_lock_path, shared_locks_dir
 
 SCHEMA = "ft.watchdog.native-directory-scope.v1"
 CONTAINER = os.environ.get("FT_CASX_CONTAINER", "cloud-auto-save-x")
 EXCLUDED_DIRECTORY_MARKER = "未启用目录转存"
 MAX_ITEMS = 200
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
-REQUEST_LOCK = "/tmp/ft_native_preview_read.lock"
+REQUEST_LOCK = shared_lock_path("ft_native_preview_read.lock", create=False)
 REQUEST_FIELDS = ("account_name", "taskname", "pattern", "replace", "sort_index", "savepath",
                   "ignore_extension", "update_subdir", "startfid", "tmdb_id", "tmdb_media_type")
 ROOT_ENTRY_FIELDS = frozenset(("name", "size", "is_dir", "file_name_re", "name_re", "file_name_saved"))
@@ -118,6 +119,7 @@ def _fixed_post(service, endpoint, payload, timeout):
     connection = None
     try:
         token = _existing_token(token_file)
+        shared_locks_dir()
         fd = os.open(REQUEST_LOCK, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
         with os.fdopen(fd, "r+") as lock:
             require(stat.S_ISREG(os.fstat(lock.fileno()).st_mode), "native_preview_request_lock_invalid")

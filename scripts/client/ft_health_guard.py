@@ -32,14 +32,14 @@ HD = Path(os.environ.get("FT_CLIENT_HOME") or (HOME / ".cmcc-theater")).expandus
 LOG = HD / "logs" / "ft-health-guard.log"
 STATE = HD / "state" / "ft-health-guard.json"
 CFG_FILE = Path(os.environ.get("FT_CLIENT_CONFIG") or (HD / "config" / "client-ops.json")).expanduser()
-LOCK_FILE = Path("/tmp/ft-health-guard.lock")
-OUTBOX_LOCK_FILE = Path("/tmp/ft-outbox-fast.lock")
+LOCK_FILE = HD / "locks" / "ft-health-guard.lock"
+OUTBOX_LOCK_FILE = HD / "locks" / "ft-outbox-fast.lock"
 OUTBOX_STATE = HD / "state" / "ft-outbox-delivery.json"
 # 直连通知的幂等投递账本（0600，保留 uuid/pending/message_id）。
 NOTIFY_LEDGER = HD / "state" / "ft-feishu-delivery.json"
 CLOSURE_AUDIT = HD / "state" / "ft-health-closures.json"
 LOCAL_RECONCILE_MAX_AGE = 1800
-NAS_OUTBOX_LOCK_FILE = "/tmp/ft_outbox.lock"
+NAS_OUTBOX_LOCK_FILE = os.path.join("_fill", "locks", "ft_outbox.lock")
 NAS_OUTBOX_ACK_LOCK_BUDGET = 10.0
 _RUN_DEADLINE = None
 FULL_RUN_BUDGET = 1200
@@ -133,7 +133,7 @@ QUIET_HOURS_START = (0, 0)   # 00:00
 QUIET_HOURS_END = (7, 30)    # 07:30（仅延迟 P1，P0 始终穿透立即告警）
 
 
-SCRAPER_LOCK_DIR = Path('/tmp/ft-player-scrape.lock.d')
+SCRAPER_LOCK_DIR = HD / 'locks' / 'player-scrape.lock.d'
 SCRAPER_STALE_SECONDS = 36 * 3600
 SCRAPER_LOCK_MAX_SECONDS = 50 * 60
 SCRAPER_LAUNCH_LABEL = os.environ.get('FT_SCRAPER_LAUNCH_LABEL', 'com.example.cmcc-theater.player-scrape')
@@ -1141,7 +1141,7 @@ lk = None
 locked = False
 tmp = None
 try:
-    lk = open({NAS_OUTBOX_LOCK_FILE!r}, 'a+')
+    lk = open({os.path.join(CASX_DIR, NAS_OUTBOX_LOCK_FILE)!r}, 'a+')
     deadline = time.monotonic() + {NAS_OUTBOX_ACK_LOCK_BUDGET!r}
     while True:
         try:
@@ -1435,6 +1435,7 @@ def _deliver_outbox_items(outbox: list) -> tuple[bool, int, int]:
         if iid in identities and identities[iid] != text:
             return False, 0, len(outbox)
         identities[iid] = text
+    OUTBOX_LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
     lk = open(OUTBOX_LOCK_FILE, "a+")
     try:
         try:
@@ -1570,6 +1571,7 @@ def main() -> int:
         return _run_outbox_only()
     lk = None
     try:
+        LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
         lk = open(LOCK_FILE, "a+")
         fcntl.flock(lk.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:

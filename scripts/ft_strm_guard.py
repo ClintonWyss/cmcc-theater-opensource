@@ -27,6 +27,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib.ft_common import CasxClient, PROJ, atomic_write_json, ep_of, send_feishu_notify  # noqa: E402
 from lib.ft_env import casx_api_url as _env_casx_api_url  # noqa: E402
 from lib.ft_guards import load_strm_allow_prefixes
+from lib.ft_safety import SharedLockBusy, acquire_lock_file, shared_lock_path  # noqa: E402
 from ft_strm_publish import validate_strm_text  # noqa: E402
 
 STRM = os.path.join(PROJ, "strm")
@@ -197,20 +198,25 @@ def maintenance_lease_state(lease_path=MAINTENANCE_LEASE_FILE):
         return "unknown"
 
 
-def _wait_publish_lock_free(lock_path="/tmp/ft_strm_publish.lock", wait_sec=15.0, poll_sec=0.3, readonly=False):
+def _wait_publish_lock_free(lock_path=None, wait_sec=15.0, poll_sec=0.3, readonly=False):
+    if lock_path is None:
+        lock_path = shared_lock_path("ft_strm_publish.lock", create=False)
     if not os.path.exists(lock_path):
         return "idle"
     deadline = time.monotonic() + max(0.0, float(wait_sec))
     while True:
         try:
-            mode = "r" if readonly else "a+"
-            with open(lock_path, mode) as _lf:
+            flags = (os.O_RDONLY if readonly else os.O_RDWR) | getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(lock_path, flags)
+            try:
                 try:
-                    fcntl.flock(_lf.fileno(), (fcntl.LOCK_SH if readonly else fcntl.LOCK_EX) | fcntl.LOCK_NB)
-                    fcntl.flock(_lf.fileno(), fcntl.LOCK_UN)
+                    fcntl.flock(fd, (fcntl.LOCK_SH if readonly else fcntl.LOCK_EX) | fcntl.LOCK_NB)
+                    fcntl.flock(fd, fcntl.LOCK_UN)
                     return "idle"
                 except BlockingIOError:
                     pass
+            finally:
+                os.close(fd)
         except OSError:
             return "unknown"
         if time.monotonic() >= deadline:
@@ -256,26 +262,23 @@ def generate_running(publish_wait_sec=15.0, lock_held=False):
 
 
 @contextlib.contextmanager
-def publish_transaction(lock_path="/tmp/ft_strm_publish.lock", wait_sec=15.0):
+def publish_transaction(lock_path=None, wait_sec=15.0):
     """Hold the publisher's lock from the first read until the final commit.
 
     Do not acquire the project writer lease here: recovery owns writer before
     invoking publisher. Placeholder replay uses --if-needed (nonblocking writer).
     """
-    with open(lock_path, "a+") as lock:
-        deadline = time.monotonic() + max(0, wait_sec)
-        while True:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() >= deadline:
-                    raise TimeoutError("publish lock busy")
-                time.sleep(min(.3, max(.01, deadline - time.monotonic())))
-        try:
-            yield
-        finally:
-            fcntl.flock(lock, fcntl.LOCK_UN)
+    if lock_path is None:
+        lock_path = shared_lock_path("ft_strm_publish.lock")
+    lock_cm = acquire_lock_file(lock_path, timeout=wait_sec)
+    try:
+        lock_cm.__enter__()
+    except SharedLockBusy as exc:
+        raise TimeoutError("publish lock busy") from exc
+    try:
+        yield
+    finally:
+        lock_cm.__exit__(None, None, None)
 
 
 def write_snapshot(files, fingerprint=None):

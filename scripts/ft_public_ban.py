@@ -21,13 +21,14 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib.ft_common import PROJ, atomic_write_json, send_feishu_notify  # noqa: E402
+from lib.ft_safety import SharedLockBusy, acquire_shared_lock, shared_lock_path  # noqa: E402
 
 CONTAINER = "cloud-auto-save-x"
 AUDIT_LOG = "/var/log/nginx/public-audit.log"
 HOST_AUDIT_LOG = os.path.join(PROJ, "logs", "nginx", "public-audit.log")
 DENY_FILE = os.path.join(PROJ, "nginx-public", "public-deny.inc")
 STATE_FILE = os.path.join(PROJ, "_fill", "public_ban_state.json")
-LOCK_FILE = "/tmp/ft_public_ban.lock"
+LOCK_FILE = shared_lock_path("ft_public_ban.lock", create=False)
 WINDOW_SEC = 600
 BAN_THRESHOLD = 15
 SCAN_404_THRESHOLD = 60
@@ -542,13 +543,15 @@ def run_once(now=None, dry=False):
 
 def main():
     dry = "--dry" in sys.argv
-    os.makedirs(os.path.dirname(LOCK_FILE), exist_ok=True)
-    with open(LOCK_FILE, "a+") as lk:
-        try:
-            fcntl.flock(lk.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return 0
+    lock_cm = acquire_shared_lock("ft_public_ban.lock", timeout=0)
+    try:
+        lock_cm.__enter__()
+    except (SharedLockBusy, OSError):
+        return 0
+    try:
         return run_once(dry=dry)
+    finally:
+        lock_cm.__exit__(None, None, None)
 
 
 if __name__ == "__main__":

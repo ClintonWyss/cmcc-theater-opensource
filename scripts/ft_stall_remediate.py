@@ -36,11 +36,12 @@ from lib.ft_stall_official import (  # noqa: E402
     load_official_items,
     lookup_official,
 )
+from lib.ft_safety import SharedLockBusy, acquire_shared_lock, shared_lock_path  # noqa: E402
 
 AUDIT_PATH = os.path.join(PROJ, "_fill", "stall_audit.json")
 STATE_PATH = os.path.join(PROJ, "_fill", "stall_remediation.json")
 LEDGER_PATH = os.path.join(PROJ, "_fill", "relay_ledger.json")
-LOCK_PATH = "/tmp/ft_stall_remediate.lock"
+LOCK_PATH = shared_lock_path("ft_stall_remediate.lock", create=False)
 MANUAL_STATUSES = frozenset({"needs_manual", "failed"})
 HANDLED_STATUSES = frozenset({"handled"})
 DEFERRED_STATUSES = frozenset({"deferred", "skipped_cooldown", "waiting_source", "alerted_no_source"})
@@ -722,10 +723,10 @@ def main(argv: list[str] | None = None) -> int:
         res = remediate_audit(args.audit_path, state_path=args.state_path, execute=False, max_gaps=args.max_gaps)
         print(json.dumps(res, ensure_ascii=False))
         return 0
-    lf = open(LOCK_PATH, "a+")
+    lock_cm = acquire_shared_lock("ft_stall_remediate.lock", timeout=0)
     try:
-        fcntl.flock(lf.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+        lock_cm.__enter__()
+    except (SharedLockBusy, OSError):
         print(json.dumps({"ok": False, "error": "remediate_lock_busy_single_concurrency"}, ensure_ascii=False))
         return 75
     try:
@@ -734,10 +735,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if res.get("ok") else 1
     finally:
         try:
-            fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
+            lock_cm.__exit__(None, None, None)
         except OSError:
             pass
-        lf.close()
 
 
 if __name__ == "__main__":

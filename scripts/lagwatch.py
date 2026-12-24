@@ -9,6 +9,7 @@
 import json
 import os
 import re
+import shlex
 import sqlite3
 import subprocess
 import sys
@@ -18,6 +19,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib.ft_preview_cache import cached_preview
+from lib.ft_safety import shared_lock_path
 from lib.ft_common import (
     CircuitBreaker139,
     CasxClient,
@@ -365,7 +367,7 @@ def main():
         subprocess.Popen(
             [
                 "bash", "-c",
-                f"flock -n /tmp/ft_multisrc.lock python3 -u {PROJ}/scripts/ft_multisrc.py --apply --force --only {target_id} "
+                f"flock -n {shlex.quote(shared_lock_path('ft_multisrc.lock'))} python3 -u {PROJ}/scripts/ft_multisrc.py --apply --force --only {target_id} "
                 f">> {PROJ}/_fill/multisrc_cron.log 2>&1",
             ],
             start_new_session=True,

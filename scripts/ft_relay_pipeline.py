@@ -56,12 +56,13 @@ from lib.ft_139_uploader import (  # noqa: E402
     verify_139_uploaded_file,
 )
 from lib.ft_env import pansou_url as _env_pansou_url  # noqa: E402
+from lib.ft_safety import SharedLockBusy, WriterLockBusy, acquire_lock_file, mutation_lock, shared_lock_path  # noqa: E402
 from ft_chart_sync import is_blocked_release_text  # noqa: E402
 
 POLICY_PATH = PROJ / "ft_policy.json"
 LEDGER_PATH = PROJ / "_fill/relay_ledger.json"
 QUEUE_PATH = PROJ / "_fill/chart_gap_queue.json"
-LOCK_PATH = Path("/tmp/ft_relay_pipeline.lock")
+LOCK_PATH = Path(shared_lock_path("ft_relay_pipeline.lock", create=False))
 TRANSIT_ROOT = Path(os.environ.get("FT_TRANSIT_DIR") or (PROJ / "runtime" / "_ft_transit"))
 VOL1_MOUNT = Path(os.environ.get("FT_DATA_VOLUME") or PROJ)
 PANSOU_API = _env_pansou_url() + "/api/search"
@@ -1445,7 +1446,7 @@ def finalize_existing_job(job: dict, ledger: dict, policy: dict, *,
             "local_cleaned": local_cleaned, "cloud_cleaned": cloud_cleaned, "publish": pub_res}
 
 
-def execute_relay_job(
+def _execute_relay_job_unlocked(
     job: dict,
     ledger: dict,
     policy: dict,
@@ -1813,6 +1814,43 @@ def execute_relay_job(
         "cloud_cleaned": cloud_cleaned,
         "publish": pub_res,
     }
+
+
+def execute_relay_job(
+    job: dict,
+    ledger: dict,
+    policy: dict,
+    *,
+    execute: bool = False,
+    rate_mbps: float | None = None,
+    yield_album: bool = True,
+    skip_publish: bool = False,
+    log_fn=None,
+) -> dict:
+    """Run a relay job; mutating execution holds the global _fill/writer.lock."""
+    if not execute:
+        return _execute_relay_job_unlocked(
+            job, ledger, policy, execute=False, rate_mbps=rate_mbps,
+            yield_album=yield_album, skip_publish=skip_publish, log_fn=log_fn,
+        )
+    lock_cm = mutation_lock(timeout=0)
+    try:
+        lock_cm.__enter__()
+    except WriterLockBusy:
+        return {
+            "ok": False,
+            "job_id": str(job.get("job_id") or ""),
+            "state": "WRITER_LOCK_BUSY",
+            "error": "writer_lock_busy",
+            "writer_lock_busy": True,
+        }
+    try:
+        return _execute_relay_job_unlocked(
+            job, ledger, policy, execute=True, rate_mbps=rate_mbps,
+            yield_album=yield_album, skip_publish=skip_publish, log_fn=log_fn,
+        )
+    finally:
+        lock_cm.__exit__(None, None, None)
 
 
 # -------------------- Comprehensive Offline Self-Tests (V1) --------------------
@@ -2205,11 +2243,10 @@ def main(argv: list[str] | None = None) -> int:
         if not win_ok and not args.ignore_window:
             print(json.dumps({"ok": True, "status": "OUTSIDE_NIGHT_WINDOW", "window": win_info}, ensure_ascii=False, indent=2))
             return 0
-        LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
-        lf = open(LOCK_PATH, "w")
+        lock_cm = acquire_lock_file(LOCK_PATH, timeout=0)
         try:
-            fcntl.flock(lf, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+            lock_cm.__enter__()
+        except (SharedLockBusy, OSError):
             print(json.dumps({"ok": False, "error": "pipeline_lock_busy_concurrency_1"}, ensure_ascii=False))
             return 3
         try:
@@ -2235,6 +2272,9 @@ def main(argv: list[str] | None = None) -> int:
                     job, ledger, policy,
                     execute=True, rate_mbps=args.rate_mbps, yield_album=True,
                 )
+                if res.get("writer_lock_busy"):
+                    paused_reason = "writer_lock_busy"
+                    break
                 if res.get("ok"):
                     sz_gb = round(sum(int(u.get("size") or 0) for u in (res.get("uploaded") or [])) / (1024 ** 3), 2)
                     completed_items.append({"job_id": job["job_id"], "title": job["title"], "size_gib": sz_gb, "state": res.get("state")})
@@ -2287,16 +2327,17 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(out_n, ensure_ascii=False, indent=2))
             return 0
         finally:
-            fcntl.flock(lf, fcntl.LOCK_UN)
-            lf.close()
+            try:
+                lock_cm.__exit__(None, None, None)
+            except OSError:
+                pass
 
     if args.cmd == "run-once":
         do_exec = bool(args.execute and not args.dry_run)
-        LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
-        lf = open(LOCK_PATH, "w")
+        lock_cm = acquire_lock_file(LOCK_PATH, timeout=0)
         try:
-            fcntl.flock(lf, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+            lock_cm.__enter__()
+        except (SharedLockBusy, OSError):
             print(json.dumps({"ok": False, "error": "pipeline_lock_busy_concurrency_1"}, ensure_ascii=False))
             return 3
         try:
@@ -2317,10 +2358,14 @@ def main(argv: list[str] | None = None) -> int:
                 yield_album=not args.no_album_yield,
             )
             print(json.dumps(res, ensure_ascii=False, indent=2))
+            if res.get("writer_lock_busy"):
+                return 75
             return 0 if res.get("ok") else 1
         finally:
-            fcntl.flock(lf, fcntl.LOCK_UN)
-            lf.close()
+            try:
+                lock_cm.__exit__(None, None, None)
+            except OSError:
+                pass
 
     ap.print_help()
     return 1

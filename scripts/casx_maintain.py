@@ -218,18 +218,24 @@ def post_strm_hooks():
     return success
 
 
-from lib.ft_safety import serialized_main
+from lib.ft_safety import SharedLockBusy, acquire_shared_lock, serialized_main
 
 @serialized_main
 def main():
-    global _LOCK
     if "--post-strm-only" in sys.argv:
         return 0 if post_strm_hooks() else 1
+    lock_cm = acquire_shared_lock("casx_maintain.lock", timeout=0)
     try:
-        _LOCK = open("/tmp/casx_maintain.selflock", "w")
-        fcntl.flock(_LOCK, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
+        lock_cm.__enter__()
+    except (SharedLockBusy, OSError):
         return 0
+    try:
+        return _run_maintain()
+    finally:
+        lock_cm.__exit__(None, None, None)
+
+
+def _run_maintain():
     if "--backup-only" in sys.argv:
         from lib.ft_safety import load_policy
         if load_policy(PROJ).get("backup_enabled") is not True:

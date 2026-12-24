@@ -19,7 +19,7 @@ SIG_FILE="$CLIENT_HOME/state/player-scrape.manifest_sig"
 LAST_OK_FILE="$CLIENT_HOME/state/player-scrape.last_ok_ts"
 LAST_FULL_FILE="$CLIENT_HOME/state/player-scrape.last_full_ts"
 LAST_ALERT_FILE="$CLIENT_HOME/state/player-scrape.last_alert_ts"
-LOCK_DIR="/tmp/ft-player-scrape.lock.d"
+LOCK_DIR="$CLIENT_HOME/locks/player-scrape.lock.d"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 SSH_HOST="${FT_SSH_HOST:-theater-nas}"
@@ -127,7 +127,7 @@ PYNOTIFY
 acquire_lock() {
   # Directory creation is only preparation. noclobber makes PID-file ownership
   # exclusive, including recovery of a directory left before PID publication.
-  mkdir "$LOCK_DIR" 2>/dev/null || true
+  mkdir -p "$LOCK_DIR" 2>/dev/null || true
   if ( set -C; printf '%s\n' "$$" > "$LOCK_DIR/pid" ) 2>/dev/null; then
     return 0
   fi

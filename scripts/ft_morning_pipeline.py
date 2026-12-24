@@ -16,7 +16,7 @@ import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib.ft_common import PROJ, atomic_write_json
-from lib.ft_safety import load_policy
+from lib.ft_safety import SharedLockBusy, acquire_shared_lock, load_policy
 from lib.ft_process import group_exists, terminate_process_groups
 
 LOG = os.path.join(PROJ, "_fill", "morning_pipeline.log")
@@ -427,29 +427,26 @@ def _record_reused_step(name, needs, reason):
 def main():
     global RUN
     _SHUTDOWN_EVENT.clear()
-    lock = open("/tmp/ft_morning_pipeline.lock", "a+")
+    lock_cm = acquire_shared_lock("ft_morning_pipeline.lock", timeout=0)
     try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        lock.close()
+        lock_cm.__enter__()
+    except (SharedLockBusy, OSError):
         log("morning_pipeline already running, skip")
         return 75
-    _install_signal_handlers()
     try:
-        rc = _run_pipeline_body()
-        if _TERMINATION_SIGNAL is not None:
-            terminate_active_stages(reason=f"signal:{_TERMINATION_SIGNAL}", grace=2.5)
-            return 128 + _TERMINATION_SIGNAL
-        return rc
+        _install_signal_handlers()
+        try:
+            rc = _run_pipeline_body()
+            if _TERMINATION_SIGNAL is not None:
+                terminate_active_stages(reason=f"signal:{_TERMINATION_SIGNAL}", grace=2.5)
+                return 128 + _TERMINATION_SIGNAL
+            return rc
+        finally:
+            if _ACTIVE_PROCS:
+                terminate_active_stages(reason="pipeline_exit", grace=2.0)
     finally:
-        if _ACTIVE_PROCS:
-            terminate_active_stages(reason="pipeline_exit", grace=2.0)
         try:
-            fcntl.flock(lock, fcntl.LOCK_UN)
-        except OSError:
-            pass
-        try:
-            lock.close()
+            lock_cm.__exit__(None, None, None)
         except OSError:
             pass
 

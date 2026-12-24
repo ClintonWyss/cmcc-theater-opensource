@@ -40,7 +40,7 @@ from checks.ops_checks import run_ops_checks  # noqa: E402
 from checks.platform_checks import run_platform_checks  # noqa: E402
 from lib.ft_common import atomic_write_json  # noqa: E402
 from lib.ft_env import casx_api_url as _env_casx_api_url, openlist_url as _env_openlist_url  # noqa: E402
-from lib.ft_safety import morning_pipeline_busy  # noqa: E402
+from lib.ft_safety import SharedLockBusy, acquire_shared_lock, morning_pipeline_busy  # noqa: E402
 
 PROJ = os.environ.get("FT_BASE_DIR") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STRM = PROJ + "/strm"
@@ -122,25 +122,15 @@ def _severity_bucket(level, issue_count=None):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
-    lock_fd = None
-    locked = False
+    lock_cm = None
     try:
         if not os.environ.get("_FT_HC_NO_LOCK"):
+            lock_cm = acquire_shared_lock("ft_healthcheck.lock", timeout=90)
             try:
-                lock_fd = open("/tmp/ft_healthcheck.lock", "a+")
-                deadline = time.monotonic() + 90
-                while not locked:
-                    if time.monotonic() >= deadline:
-                        print("健康巡检未获锁：等待超时，保留原快照", file=sys.stderr)
-                        return 1
-                    try:
-                        fcntl.flock(lock_fd.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                        locked = True
-                    except BlockingIOError:
-                        if time.monotonic() >= deadline:
-                            print("健康巡检未获锁：等待超时，保留原快照", file=sys.stderr)
-                            return 1
-                        time.sleep(1)
+                lock_cm.__enter__()
+            except SharedLockBusy:
+                print("健康巡检未获锁：等待超时，保留原快照", file=sys.stderr)
+                return 1
             except OSError as exc:
                 print("健康巡检锁操作失败：%s；保留原快照" % exc, file=sys.stderr)
                 return 1
@@ -226,14 +216,11 @@ def main(argv=None):
         print("\n明细已写", jf)
         return 0 if not warn else 1
     finally:
-        if lock_fd is not None:
+        if lock_cm is not None:
             try:
-                if locked:
-                    fcntl.flock(lock_fd.fileno(), fcntl.LOCK_UN)
+                lock_cm.__exit__(None, None, None)
             except OSError:
                 pass
-            finally:
-                lock_fd.close()
 
 
 if __name__ == "__main__":

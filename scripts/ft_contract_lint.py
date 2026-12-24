@@ -113,6 +113,9 @@ def _iter_files(root: pathlib.Path):
         if any(part in IGNORED_DIRS for part in rel_dir.parts):
             continue
         for fn in sorted(filenames):
+            if fn == ".git":
+                # Worktrees store a gitdir pointer file here; never lint host paths in it.
+                continue
             p = pathlib.Path(dirpath) / fn
             yield p, p.relative_to(root)
 
