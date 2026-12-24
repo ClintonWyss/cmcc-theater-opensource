@@ -8,12 +8,12 @@ name: ft-multidrive-gateway
 
 services:
   ft-multidrive-gateway:
-    image: python:3.11-slim
+    image: python:3.12-slim
     container_name: ft-multidrive-gateway
     user: "${PUID:-1000}:${PGID:-1000}"
     read_only: true
     cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
+    security_opt: ["no-new-privileges:true"]
     mem_limit: 128m
     cpus: 0.5
     pids_limit: 32
@@ -22,7 +22,8 @@ services:
       TZ: "${TZ:-Asia/Shanghai}"
       PYTHONDONTWRITEBYTECODE: "1"
       PYTHONUNBUFFERED: "1"
-      FT_OPENLIST_API: "${FT_OPENLIST_INTERNAL_URL:-http://openlist:5244}"
+      # Container-internal DNS matches the core compose `openlist` service.
+      FT_OPENLIST_API: "http://openlist:5244"
     command:
       - python3
       - /opt/ft/scripts/ft_multidrive_gateway.py
@@ -34,9 +35,9 @@ services:
       - --token-file
       - /run/gw/openlist_token
       - --guangya-mount
-      - "${FT_GUANGYA_MOUNT:-/guangya}"
+      - /guangya
       - --p115-mount
-      - "${FT_P115_OPEN_MOUNT:-/115open}"
+      - /115open
       - --cache-ttl-sec
       - "600"
       - --p115-rpm
@@ -68,4 +69,5 @@ services:
 networks:
   ft-net:
     external: true
-    name: "${FT_COMPOSE_NETWORK:-cmcc-theater_ft-net}"
+    # Keep aligned with docker-compose.yml (`name: cmcc-theater` + `ft-net`).
+    name: cmcc-theater_ft-net

@@ -1,13 +1,16 @@
 # ==============================================================================
 # CMCC Cloud Theater — Native Web Management Console (ft-web)
 # Multi-stage build: React/Vite SPA -> Single-port FastAPI runtime
+# Multi-arch: pure Node/Python build (no arch-specific binaries); works with
+# Buildx for linux/amd64 and linux/arm64 using the official multi-arch bases.
 # ==============================================================================
 
 FROM node:22-alpine AS frontend-builder
 WORKDIR /build/web/frontend
 
-COPY web/frontend/package.json web/frontend/package-lock.json* ./
-RUN npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+# Lockfile is tracked: require deterministic `npm ci` (no silent fallback).
+COPY web/frontend/package.json web/frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
 
 # Copy only frontend source & build configs (never host node_modules or dist)
 COPY web/frontend/index.html \
