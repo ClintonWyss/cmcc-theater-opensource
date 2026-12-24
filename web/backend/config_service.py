@@ -8,6 +8,7 @@ Security guarantees:
 """
 from __future__ import annotations
 
+import contextlib
 import errno
 import fcntl
 import hashlib
@@ -16,6 +17,7 @@ import os
 import re
 import sys
 import tempfile
+import urllib.parse
 from pathlib import Path
 from typing import Any
 
@@ -397,6 +399,105 @@ _PORT_KEYS = frozenset({
 _DOMAIN_KEYS = frozenset({"FT_MV_DOMAIN", "FT_DAV_DOMAIN"})
 _IP_ONLY_KEYS = frozenset({"FT_HOST_LAN_IP", "FT_DNS_PRIMARY", "FT_DNS_SECONDARY"})
 _FORBIDDEN_TEMPLATE_CHARS = (";", "{", "}", "`", "$")
+_URL_KEYS = frozenset({
+    "FT_LLM_URL",
+    "FT_CASX_URL",
+    "FT_CASX_ORIGIN",
+    "FT_OPENLIST_URL",
+    "FT_WEBDAV_URL",
+    "FT_PANSOU_URL",
+    "FT_PANSOU_EDGE_URL",
+})
+_INTERNAL_URL_KEYS = frozenset({
+    "FT_CASX_URL",
+    "FT_CASX_ORIGIN",
+    "FT_OPENLIST_URL",
+    "FT_WEBDAV_URL",
+    "FT_PANSOU_URL",
+})
+_OPTIONAL_URL_KEYS = frozenset({"FT_LLM_URL", "FT_PANSOU_EDGE_URL"})
+_INTERNAL_SERVICE_HOST_ALLOWLIST = frozenset({"localhost", "host.docker.internal"})
+
+
+def _is_internal_service_host(host: str) -> bool:
+    h = str(host or "").strip().lower().rstrip(".")
+    if not h:
+        return False
+    if h in _INTERNAL_SERVICE_HOST_ALLOWLIST:
+        return True
+    try:
+        ip = ipaddress.ip_address(h)
+    except ValueError:
+        if "." not in h and re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", h):
+            return True
+        return h.endswith((".local", ".internal", ".lan"))
+    if ip.is_loopback:
+        return True
+    if ip.is_link_local or ip.is_unspecified or ip.is_multicast or ip.is_reserved:
+        return False
+    return bool(ip.is_private)
+
+
+def _is_public_host(host: str) -> bool:
+    h = str(host or "").strip().lower().rstrip(".")
+    if not h or h == "localhost" or h.endswith((".local", ".internal", ".lan")):
+        return False
+    try:
+        ip = ipaddress.ip_address(h)
+    except ValueError:
+        return "." in h
+    if (
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_unspecified
+        or ip.is_multicast
+        or ip.is_reserved
+    ):
+        return False
+    return True
+
+
+def validate_http_url(url: str, *, internal_only: bool = False, allow_empty: bool = False) -> str:
+    """Validate configured service URLs: http/https only, no userinfo, host policy enforced."""
+    s = str(url or "").strip()
+    if not s:
+        if allow_empty:
+            return ""
+        raise ValueError("接口地址不能为空")
+    if any(ch.isspace() or ord(ch) < 32 for ch in s) or "\\" in s:
+        raise ValueError("接口地址不能包含空白或控制字符")
+    try:
+        parsed = urllib.parse.urlsplit(s)
+    except ValueError as exc:
+        raise ValueError("接口地址格式不正确") from exc
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError("接口地址仅允许 http 或 https 协议")
+    if not parsed.hostname:
+        raise ValueError("接口地址缺少合法主机名")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("接口地址不允许包含用户名或密码")
+    try:
+        _ = parsed.port
+    except ValueError as exc:
+        raise ValueError("接口地址端口不合法") from exc
+    if parsed.fragment:
+        raise ValueError("接口地址不允许包含 # 片段")
+    if internal_only:
+        if not _is_internal_service_host(parsed.hostname):
+            raise ValueError("内部服务地址仅允许本机回环、私网 IP 或容器服务名")
+    else:
+        if not _is_public_host(parsed.hostname):
+            raise ValueError("外部接口地址不允许指向本机、内网或保留地址")
+    return s
+
+
+def _url_origin(url: str) -> tuple[str, str, int | None]:
+    try:
+        parsed = urllib.parse.urlsplit(str(url or "").strip())
+        return (parsed.scheme.lower(), (parsed.hostname or "").lower(), parsed.port)
+    except ValueError:
+        return ("", "", None)
 
 
 def validate_config_value(key: str, value: str) -> None:
@@ -410,6 +511,14 @@ def validate_config_value(key: str, value: str) -> None:
     if key == "FT_WEB_SESSION_SECRET":
         if trimmed and trimmed != MASK_PLACEHOLDER and len(trimmed.encode("utf-8")) < MIN_SESSION_SECRET_BYTES:
             raise ValueError(f"FT_WEB_SESSION_SECRET 长度不能少于 {MIN_SESSION_SECRET_BYTES} 字节（建议 32 位以上随机字符）")
+        return
+
+    if key in _URL_KEYS:
+        validate_http_url(
+            trimmed,
+            internal_only=(key in _INTERNAL_URL_KEYS),
+            allow_empty=(key in _OPTIONAL_URL_KEYS),
+        )
         return
 
     if key in _DOMAIN_KEYS:
@@ -587,7 +696,11 @@ def get_grouped_config(demo_mode: bool = False) -> dict[str, Any]:
         source_path = "演示模式虚拟配置（不会改动本机文件）"
     else:
         env_path = _live_env_path()
-        file_vals = _read_env_file(env_path)
+        try:
+            with _env_file_lock(env_path, exclusive=False):
+                file_vals = _read_env_file(env_path)
+        except OSError:
+            file_vals = _read_env_file(env_path)
         current = {}
         for k, meta in schema.items():
             if k in file_vals:
@@ -667,44 +780,145 @@ def _env_write_lock_path(env_path: Path) -> Path:
     return candidates[-1]
 
 
-def _write_env_inplace(env_path: Path, payload_text: str) -> None:
-    """Locked in-place write fallback for Linux single-file bind mounts (EBUSY / unwritable parent dir)."""
+@contextlib.contextmanager
+def _env_file_lock(env_path: Path, *, exclusive: bool = True):
+    """Hold the same flock around the whole .env read-modify-write transaction."""
     lock_path = _env_write_lock_path(env_path)
-    raw_bytes = payload_text.encode("utf-8")
-    with open(lock_path, "a+", encoding="utf-8") as lock_fh:
-        fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+    fd = -1
+    fh = None
+    try:
+        flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(str(lock_path), flags, 0o600)
         try:
+            os.fchmod(fd, 0o600)
+        except OSError:
+            pass
+        fh = os.fdopen(fd, "a+")
+        fd = -1
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
+        yield fh
+    finally:
+        if fh is not None:
             try:
-                fd = os.open(str(env_path), os.O_WRONLY)
-            except OSError as exc:
-                if exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
-                    raise PermissionError(
-                        "当前处于安全只读模式，无法写入配置文件。请按说明挂载可读写权限的 .env 文件后重试。"
-                    ) from exc
-                raise
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+            try:
+                fh.close()
+            except OSError:
+                pass
+        elif fd != -1:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
+def _backup_env_file(env_path: Path) -> Path | None:
+    """Backup the existing .env with 0600 permissions before any mutation."""
+    if not env_path.is_file():
+        return None
+    data = env_path.read_bytes()
+    candidates = [
+        env_path.with_name(env_path.name + ".bak"),
+        Path(ft_env.state_dir()) / "backups" / (env_path.name + ".bak"),
+    ]
+    last_exc: OSError | None = None
+    for backup_path in candidates:
+        tmp: str | None = None
+        fd = -1
+        try:
+            backup_path.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp = tempfile.mkstemp(prefix=".env.bak.tmp.", dir=str(backup_path.parent))
             try:
                 try:
                     os.fchmod(fd, 0o600)
-                except OSError:
-                    # Single-file bind mounts owned by another host UID may allow writes while rejecting fchmod.
-                    pass
-                os.ftruncate(fd, 0)
-                os.lseek(fd, 0, os.SEEK_SET)
-                view = memoryview(raw_bytes)
-                written = 0
-                while written < len(raw_bytes):
-                    n = os.write(fd, view[written:])
-                    if n <= 0:
-                        raise OSError(errno.EIO, "Short write while updating .env")
-                    written += n
-                os.fsync(fd)
+                except OSError as exc:
+                    raise OSError(errno.EPERM, "无法将备份文件权限设置为 0600") from exc
+                with os.fdopen(fd, "wb") as fh:
+                    fd = -1
+                    fh.write(data)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.replace(tmp, backup_path)
+                tmp = None
+                return backup_path
             finally:
-                os.close(fd)
-        finally:
-            try:
-                fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
-            except OSError:
-                pass
+                if fd != -1:
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
+                if tmp and os.path.exists(tmp):
+                    try:
+                        os.unlink(tmp)
+                    except OSError:
+                        pass
+        except OSError as exc:
+            last_exc = exc
+            continue
+    raise PermissionError("无法创建 .env 备份文件，已拒绝写入配置文件。") from last_exc
+
+
+def _write_env_inplace_unlocked(
+    env_path: Path,
+    payload_text: str,
+    *,
+    original_bytes: bytes | None = None,
+) -> None:
+    """Caller holds _env_file_lock. Write from offset 0, truncate only to final size."""
+    raw_bytes = payload_text.encode("utf-8")
+    try:
+        fd = os.open(str(env_path), os.O_WRONLY)
+    except OSError as exc:
+        if exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
+            raise PermissionError(
+                "当前处于安全只读模式，无法写入配置文件。请按说明挂载可读写权限的 .env 文件后重试。"
+            ) from exc
+        raise
+    try:
+        try:
+            os.fchmod(fd, 0o600)
+        except OSError as exc:
+            raise PermissionError("无法将 .env 权限设置为 0600，已拒绝写入配置文件。") from exc
+        try:
+            os.lseek(fd, 0, os.SEEK_SET)
+            view = memoryview(raw_bytes)
+            written = 0
+            while written < len(raw_bytes):
+                n = os.write(fd, view[written:])
+                if n <= 0:
+                    raise OSError(errno.EIO, "Short write while updating .env")
+                written += n
+            # Never ftruncate(0) before writing: only trim to the final payload size.
+            os.ftruncate(fd, len(raw_bytes))
+            os.fsync(fd)
+        except Exception:
+            if original_bytes is not None:
+                try:
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    view2 = memoryview(original_bytes)
+                    written2 = 0
+                    while written2 < len(original_bytes):
+                        n2 = os.write(fd, view2[written2:])
+                        if n2 <= 0:
+                            break
+                        written2 += n2
+                    os.ftruncate(fd, len(original_bytes))
+                    os.fsync(fd)
+                except OSError:
+                    pass
+            raise
+    finally:
+        os.close(fd)
+
+
+def _write_env_inplace(env_path: Path, payload_text: str) -> None:
+    """Locked in-place write fallback for Linux single-file bind mounts (EBUSY / unwritable parent dir)."""
+    with _env_file_lock(env_path, exclusive=True):
+        original = env_path.read_bytes() if env_path.is_file() else None
+        _backup_env_file(env_path)
+        _write_env_inplace_unlocked(env_path, payload_text, original_bytes=original)
 
 
 def update_config(updates: dict[str, str], demo_mode: bool = False) -> dict[str, Any]:
@@ -740,84 +954,124 @@ def update_config(updates: dict[str, str], demo_mode: bool = False) -> dict[str,
         }
 
     env_path = _live_env_path()
-    existing = _read_env_file(env_path)
-    merged = dict(existing)
-    for k, v in updates.items():
-        if is_secret_key(k) and (v == MASK_PLACEHOLDER or v == ""):
-            continue
-        if merged.get(k) != v:
-            merged[k] = v
-            changed_keys.append(k)
-            if k in gateway_set:
-                gateway_touched = True
+    with _env_file_lock(env_path, exclusive=True):
+        existing = _read_env_file(env_path)
+        for k, v in updates.items():
+            if k in _INTERNAL_URL_KEYS:
+                current = existing.get(k, os.environ.get(k, schema.get(k, {}).get("default", "")))
+                if (v or "").strip() != (current or "").strip():
+                    raise ValueError(
+                        f"配置项 {k} 为内部服务地址，仅支持在宿主机 .env 中修改（网页端已禁止改写）"
+                    )
+            elif k == "FT_LLM_URL":
+                current = existing.get(k, os.environ.get(k, schema.get(k, {}).get("default", "")))
+                new_v = (v or "").strip()
+                if new_v != (current or "").strip():
+                    key_update = updates.get("FT_LLM_API_KEY", "")
+                    if new_v and _url_origin(new_v) != _url_origin(current) and (
+                        not key_update or key_update == MASK_PLACEHOLDER
+                    ):
+                        raise ValueError(
+                            "修改智能核对接口地址的主机时必须同时重新填写 FT_LLM_API_KEY，避免将已存密钥发送到新主机"
+                        )
 
-    if not changed_keys:
-        return {"updated": [], "gateway_render_recommended": False, "mode": "live"}
+        merged = dict(existing)
+        for k, v in updates.items():
+            if is_secret_key(k) and (v == MASK_PLACEHOLDER or v == ""):
+                continue
+            if merged.get(k) != v:
+                merged[k] = v
+                changed_keys.append(k)
+                if k in gateway_set:
+                    gateway_touched = True
 
-    lines_out: list[str] = []
-    seen: set[str] = set()
-    if env_path.is_file():
-        for raw in env_path.read_text(encoding="utf-8", errors="replace").splitlines():
-            stripped = raw.strip()
-            if stripped and not stripped.startswith("#") and "=" in stripped:
-                key = stripped.split("=", 1)[0].strip()
-                if key in merged:
-                    lines_out.append(_format_env_assignment(key, merged[key]))
-                    seen.add(key)
-                    continue
-            lines_out.append(raw)
-    else:
-        lines_out.append("# Generated by CMCC Cloud Theater Web Console")
+        if not changed_keys:
+            return {"updated": [], "gateway_render_recommended": False, "mode": "live"}
 
-    for k in changed_keys:
-        if k not in seen:
-            lines_out.append(_format_env_assignment(k, merged[k]))
+        original_bytes = env_path.read_bytes() if env_path.is_file() else None
+        lines_out: list[str] = []
+        seen: set[str] = set()
+        if original_bytes is not None:
+            for raw in original_bytes.decode("utf-8", errors="replace").splitlines():
+                stripped = raw.strip()
+                if stripped and not stripped.startswith("#") and "=" in stripped:
+                    key = stripped.split("=", 1)[0].strip()
+                    if key in merged:
+                        lines_out.append(_format_env_assignment(key, merged[key]))
+                        seen.add(key)
+                        continue
+                lines_out.append(raw)
+        else:
+            lines_out.append("# Generated by CMCC Cloud Theater Web Console")
 
-    payload_text = "\n".join(lines_out) + "\n"
-    tmp: str | None = None
-    try:
-        env_path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(prefix=".env.tmp.", dir=str(env_path.parent))
-    except OSError as exc:
-        # Docker single-file bind mount: /app is root-owned (EACCES/EROFS),
-        # while /app/.env itself may be mounted read-write.
-        if env_path.is_file():
-            _write_env_inplace(env_path, payload_text)
-            return {
-                "updated": changed_keys,
-                "gateway_render_recommended": gateway_touched,
-                "mode": "live",
-            }
-        raise PermissionError(
-            "当前处于安全只读模式，无法写入配置文件。请按说明挂载可读写权限的 .env 文件后重试。"
-        ) from exc
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            os.fchmod(fh.fileno(), 0o600)
-            fh.write(payload_text)
-            fh.flush()
-            os.fsync(fh.fileno())
+        for k in changed_keys:
+            if k not in seen:
+                lines_out.append(_format_env_assignment(k, merged[k]))
+
+        payload_text = "\n".join(lines_out) + "\n"
+        _backup_env_file(env_path)
+
+        tmp: str | None = None
+        fd = -1
         try:
-            os.replace(tmp, env_path)
+            env_path.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp = tempfile.mkstemp(prefix=".env.tmp.", dir=str(env_path.parent))
         except OSError as exc:
-            if exc.errno in (errno.EBUSY, errno.EXDEV) and env_path.is_file():
+            # Docker single-file bind mount: /app is root-owned (EACCES/EROFS),
+            # while /app/.env itself may be mounted read-write.
+            if env_path.is_file():
+                _write_env_inplace_unlocked(env_path, payload_text, original_bytes=original_bytes)
+                return {
+                    "updated": changed_keys,
+                    "gateway_render_recommended": gateway_touched,
+                    "mode": "live",
+                }
+            raise PermissionError(
+                "当前处于安全只读模式，无法写入配置文件。请按说明挂载可读写权限的 .env 文件后重试。"
+            ) from exc
+        try:
+            try:
+                os.fchmod(fd, 0o600)
+            except OSError as exc:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+                fd = -1
+                raise PermissionError("无法将 .env 权限设置为 0600，已拒绝写入配置文件。") from exc
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fd = -1
+                fh.write(payload_text)
+                fh.flush()
+                os.fsync(fh.fileno())
+            try:
+                os.replace(tmp, env_path)
+                tmp = None
+            except OSError as exc:
+                if exc.errno in (errno.EBUSY, errno.EXDEV) and env_path.is_file():
+                    try:
+                        os.unlink(tmp)
+                    except OSError:
+                        pass
+                    tmp = None
+                    _write_env_inplace_unlocked(env_path, payload_text, original_bytes=original_bytes)
+                elif exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
+                    raise PermissionError(
+                        "当前处于安全只读模式，无法写入配置文件。请按说明挂载可读写权限的 .env 文件后重试。"
+                    ) from exc
+                else:
+                    raise
+        finally:
+            if fd != -1:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+            if tmp and os.path.exists(tmp):
                 try:
                     os.unlink(tmp)
                 except OSError:
                     pass
-                _write_env_inplace(env_path, payload_text)
-            elif exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
-                raise PermissionError(
-                    "当前处于安全只读模式，无法写入配置文件。请按说明挂载可读写权限的 .env 文件后重试。"
-                ) from exc
-            else:
-                raise
-    finally:
-        if tmp and os.path.exists(tmp):
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
 
     return {
         "updated": changed_keys,

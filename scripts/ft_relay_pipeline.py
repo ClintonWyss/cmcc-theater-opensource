@@ -234,6 +234,71 @@ def check_115_quota(ledger: dict, policy: dict, *, today_str: str | None = None,
 
 # -------------------- Guardrail 2: Package Sanitizer & Normalizer --------------------
 
+_TRANSIT_RAW_URL_HOST_SUFFIXES = (
+    "guangyapan.com",
+    "feijipan.com",
+    "115.com",
+    "115cdn.com",
+    "115cdn.net",
+    "anxia.com",
+    "115vod.com",
+    "139.com",
+    "10086.cn",
+    "mcloud.139.com",
+    "cmecloud.cn",
+)
+
+
+def _safe_transit_name(name: str) -> str:
+    """Strict single-component filename from cloud listings: no traversal, no separators."""
+    raw = str(name or "")
+    if not raw or raw in (".", ".."):
+        raise ValueError("unsafe_transit_filename")
+    if "/" in raw or "\\" in raw or "\x00" in raw or any(ord(ch) < 32 for ch in raw):
+        raise ValueError("unsafe_transit_filename")
+    if Path(raw).is_absolute() or Path(raw).name != raw:
+        raise ValueError("unsafe_transit_filename")
+    if len(raw.encode("utf-8")) > 255:
+        raise ValueError("unsafe_transit_filename")
+    return raw
+
+
+def _contained_child(base: Path, name: str) -> Path:
+    safe = _safe_transit_name(name)
+    base_resolved = base.resolve()
+    child = (base_resolved / safe).resolve()
+    if child == base_resolved or child.parent != base_resolved or base_resolved not in child.parents:
+        raise ValueError("transit_path_escape")
+    return child
+
+
+def _is_allowed_transit_raw_url(url: str) -> bool:
+    s = str(url or "")
+    if not s or any(ch.isspace() or ord(ch) < 32 for ch in s) or "\\" in s:
+        return False
+    try:
+        p = urllib.parse.urlsplit(s)
+    except ValueError:
+        return False
+    if p.scheme != "https" or not p.hostname:
+        return False
+    if p.username is not None or p.password is not None:
+        return False
+    try:
+        port = p.port
+    except ValueError:
+        return False
+    if port not in (None, 443):
+        return False
+    host = p.hostname.lower().rstrip(".")
+    if host == "download4.caiyun.feixin.10086.cn":
+        return True
+    for suffix in _TRANSIT_RAW_URL_HOST_SUFFIXES:
+        if host == suffix or host.endswith("." + suffix):
+            return True
+    return False
+
+
 def _safe_filename(name: str) -> str:
     cleaned = re.sub(r'[\\/:*?"<>|\x00-\x1f]', " ", str(name or "")).strip()
     return re.sub(r"\s+", " ", cleaned)
@@ -851,13 +916,14 @@ def download_cloud_transit_to_local(
         if r.get("code") != 200:
             raise RuntimeError(f"cloud_list_fail:{vdir}:code={r.get('code')}")
         for it in ((r.get("data") or {}).get("content") or []):
-            nm = str(it.get("name") or "")
-            if not nm:
+            raw_nm = str(it.get("name") or "")
+            if not raw_nm:
                 continue
+            nm = _safe_transit_name(raw_nm)
             child_v = vdir.rstrip("/") + "/" + nm
             if it.get("is_dir"):
                 if depth < max_depth:
-                    sub_dst = dst_dir / nm
+                    sub_dst = _contained_child(dst_dir, nm)
                     sub_dst.mkdir(parents=True, exist_ok=True)
                     _walk_dl(child_v, sub_dst, depth + 1)
                 continue
@@ -869,7 +935,9 @@ def download_cloud_transit_to_local(
             raw_url = str((g.get("data") or {}).get("raw_url") or "")
             if g.get("code") != 200 or not raw_url:
                 raise RuntimeError(f"cloud_get_raw_url_fail:{nm}:code={g.get('code')}")
-            out_path = dst_dir / nm
+            if not _is_allowed_transit_raw_url(raw_url):
+                raise ValueError(f"unsafe_raw_url:{nm}")
+            out_path = _contained_child(dst_dir, nm)
             priority_prefix = []
             if shutil.which("nice"):
                 priority_prefix += ["nice", "-n", "10"]
@@ -877,6 +945,7 @@ def download_cloud_transit_to_local(
                 priority_prefix += ["ionice", "-c", "3"]
             cmd = priority_prefix + [
                 "curl", "-fsSL", "--retry", "4", "--retry-delay", "5",
+                "--proto", "=https", "--proto-redir", "=https", "--max-redirs", "0",
                 "-C", "-",
                 "-A", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
                 "-o", str(out_path),

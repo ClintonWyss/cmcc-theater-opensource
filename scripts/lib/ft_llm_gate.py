@@ -12,11 +12,13 @@
 4. 网络超时或 API 异常时自动平滑退化为确定性规则校验（Fail-Open），绝不阻塞自动化流水线。
 """
 import hashlib
+import ipaddress
 import json
 import os
 import re
 import sys
 import time
+import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -39,6 +41,55 @@ DEFAULT_LLM_MODEL = _env_llm_model()
 LLM_URL = DEFAULT_LLM_URL
 LLM_MODEL = DEFAULT_LLM_MODEL
 CACHE_TTL = 30 * 86400
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def _open_no_redirect(req, timeout):
+    return urllib.request.build_opener(_NoRedirect).open(req, timeout=timeout)
+
+
+def _validate_llm_url(url):
+    """Only allow public http/https LLM endpoints; reject file://, userinfo and internal/metadata hosts."""
+    s = str(url or "").strip()
+    if not s:
+        raise ValueError("empty_llm_url")
+    if any(ch.isspace() or ord(ch) < 32 for ch in s) or "\\" in s:
+        raise ValueError("invalid_llm_url")
+    try:
+        p = urllib.parse.urlsplit(s)
+    except ValueError as exc:
+        raise ValueError("invalid_llm_url") from exc
+    if p.scheme not in ("http", "https") or not p.hostname:
+        raise ValueError("invalid_llm_url_scheme")
+    if p.username is not None or p.password is not None:
+        raise ValueError("invalid_llm_url_userinfo")
+    try:
+        _ = p.port
+    except ValueError as exc:
+        raise ValueError("invalid_llm_url_port") from exc
+    if p.fragment:
+        raise ValueError("invalid_llm_url_fragment")
+    host = p.hostname.lower().rstrip(".")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        if host == "localhost" or "." not in host or host.endswith((".local", ".internal", ".lan")):
+            raise ValueError("invalid_llm_url_host")
+    else:
+        if (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_unspecified
+            or ip.is_multicast
+            or ip.is_reserved
+        ):
+            raise ValueError("invalid_llm_url_host")
+    return s
 
 _AUDIO_BOOK_RE = re.compile(r"有声|广播剧|评书|听书|音频|伴奏|OST|原声带|电子书|小说合集|动态漫", re.I)
 _TECH_TOKENS_RE = re.compile(
@@ -232,6 +283,11 @@ def verify_candidate(target_title, share_url="", share_note="", files=None, year
         if not api_key and files:
             _record_llm_stat("not_configured", "missing .llm_env FT_LLM_API_KEY")
         return dict(heur, llm_status="not_configured_or_no_files")
+    try:
+        llm_url = _validate_llm_url(llm_url)
+    except ValueError as e:
+        _record_llm_stat("invalid_llm_url", type(e).__name__)
+        return dict(heur, source="heuristic_fallback", llm_status="invalid_llm_url")
 
     file_desc = []
     for f in files[:8]:
@@ -276,7 +332,7 @@ def verify_candidate(target_title, share_url="", share_note="", files=None, year
             },
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=14) as resp:
+        with _open_no_redirect(req, timeout=14) as resp:
             payload = json.loads(resp.read().decode("utf-8", "replace"))
         content = (((payload.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
         m_json = re.search(r"\{.*\}", content, re.S)

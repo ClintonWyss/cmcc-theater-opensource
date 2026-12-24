@@ -175,8 +175,18 @@ def _blocked_result(action: str, detail: str, started: float | None = None, **ex
 def _probe_http_service(url: str, timeout: float = 4.0) -> dict[str, Any]:
     t0 = time.monotonic()
     try:
-        req = urllib.request.Request(url, method="GET")
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        safe_url = config_service.validate_http_url(url, internal_only=True)
+    except ValueError as exc:
+        ms = int(round((time.monotonic() - t0) * 1000))
+        return {
+            "ok": False,
+            "status_code": 0,
+            "latency_ms": ms,
+            "detail": sanitize_text(f"URL 校验失败：{exc}", 120),
+        }
+    try:
+        req = urllib.request.Request(safe_url, method="GET")
+        with _open_no_redirect(req, timeout=timeout) as resp:
             body = resp.read(512).decode("utf-8", errors="replace").strip()
             ms = int(round((time.monotonic() - t0) * 1000))
             return {"ok": 200 <= resp.status < 300, "status_code": resp.status, "latency_ms": ms, "detail": sanitize_text(body[:120], 120)}
@@ -186,6 +196,16 @@ def _probe_http_service(url: str, timeout: float = 4.0) -> dict[str, Any]:
     except Exception as exc:
         ms = int(round((time.monotonic() - t0) * 1000))
         return {"ok": False, "status_code": 0, "latency_ms": ms, "detail": sanitize_text(f"{type(exc).__name__}: {exc}", 120)}
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+def _open_no_redirect(req: urllib.request.Request, timeout: float):
+    opener = urllib.request.build_opener(_NoRedirect, urllib.request.ProxyHandler({}))
+    return opener.open(req, timeout=timeout)
 
 
 def _run_container_live_probe() -> dict[str, Any]:
@@ -278,11 +298,24 @@ def run_healthcheck(demo_mode: bool = False) -> dict[str, Any]:
 def _run_live_pansou_search(clean_title: str) -> dict[str, Any]:
     """Read-only search against configured FT_PANSOU_URL (container-safe, zero Emoji/Markdown)."""
     started = time.monotonic()
+    try:
+        pansou_base = config_service.validate_http_url(ft_env.pansou_url(), internal_only=True)
+    except ValueError as exc:
+        return _attach_action_meta(
+            {
+                "rc": 1,
+                "exit_meta": describe_exit_code(1),
+                "duration_sec": round(time.monotonic() - started, 3),
+                "stdout": "",
+                "stderr": sanitize_text(f"找片服务地址配置不安全：{exc}", 500),
+            },
+            "vod:search",
+        )
     q_enc = urllib.parse.quote(clean_title)
-    url = f"{ft_env.pansou_url()}/api/search?kw={q_enc}&cloud_types=mobile"
+    url = f"{pansou_base.rstrip('/')}/api/search?kw={q_enc}&cloud_types=mobile"
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "CMCC-Theater-Web/2.0"})
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with _open_no_redirect(req, timeout=15) as resp:
             raw = resp.read(2 * 1024 * 1024).decode("utf-8", errors="replace")
         data = json.loads(raw)
         items = (((data.get("data") or {}).get("merged_by_type") or {}).get("mobile") or [])

@@ -9,6 +9,7 @@ import base64
 import datetime
 import fcntl
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -47,6 +48,58 @@ STANDBY_FILE = os.path.join(PROJ, "_fill", "standby_sources.json")
 TMDB_CACHE_FILE = os.path.join(PROJ, "_fill", "tmdb_meta_cache.json")
 CB139_FILE = "/tmp/ft_139_circuit_breaker.json"
 OUTBOX_LOCK_FILE = shared_lock_path("ft_outbox.lock", create=False)
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def _open_no_redirect(req, timeout):
+    opener = urllib.request.build_opener(_NoRedirect, urllib.request.ProxyHandler({}))
+    return opener.open(req, timeout=timeout)
+
+
+def _is_internal_service_host(host):
+    h = str(host or "").strip().lower().rstrip(".")
+    if not h:
+        return False
+    if h in ("localhost", "host.docker.internal"):
+        return True
+    try:
+        ip = ipaddress.ip_address(h)
+    except ValueError:
+        if "." not in h and re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", h):
+            return True
+        return h.endswith((".local", ".internal", ".lan"))
+    if ip.is_loopback:
+        return True
+    if ip.is_link_local or ip.is_unspecified or ip.is_multicast or ip.is_reserved:
+        return False
+    return bool(ip.is_private)
+
+
+def _validate_service_base(base, service_name):
+    s = str(base or "").strip()
+    if not s or any(ch.isspace() or ord(ch) < 32 for ch in s) or "\\" in s:
+        raise ValueError(f"invalid_{service_name}_base_url")
+    try:
+        p = urllib.parse.urlsplit(s)
+    except ValueError as exc:
+        raise ValueError(f"invalid_{service_name}_base_url") from exc
+    if p.scheme not in ("http", "https") or not p.hostname:
+        raise ValueError(f"invalid_{service_name}_base_url_scheme")
+    if p.username is not None or p.password is not None:
+        raise ValueError(f"invalid_{service_name}_base_url_userinfo")
+    try:
+        _ = p.port
+    except ValueError as exc:
+        raise ValueError(f"invalid_{service_name}_base_url_port") from exc
+    if p.fragment:
+        raise ValueError(f"invalid_{service_name}_base_url_fragment")
+    if not _is_internal_service_host(p.hostname):
+        raise ValueError(f"untrusted_{service_name}_base_host")
+    return s
 
 
 def atomic_write_json(path, obj, mode=0o640):
@@ -228,6 +281,7 @@ class CasxClient:
     """带锁复用 .session_token + 401 自动续期 + 9596 自动上报熔断器的 CASX API 客户端。"""
 
     def __init__(self, base=CASX_BASE, token_file=TOKEN_FILE, pw_file=PW_FILE):
+        base = _validate_service_base(base, "casx")
         self.base = base.rstrip("/")
         if not self.base.endswith("/api"):
             self.base += "/api"
@@ -258,7 +312,7 @@ class CasxClient:
                 headers={"Content-Type": "application/x-www-form-urlencoded"},
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=45) as resp:
+            with _open_no_redirect(req, timeout=45) as resp:
                 payload = json.loads(resp.read().decode())
             tok = payload.get("access_token") or (payload.get("data") or {}).get("access_token")
             if not tok:
@@ -277,6 +331,8 @@ class CasxClient:
             path = "/" + path
         if path.startswith("/api/"):
             path = path[4:]
+        if path.startswith("//") or "://" in path or any(ord(ch) < 32 for ch in path):
+            raise ValueError("invalid_casx_api_path")
         if not self._token:
             self.login()
         used_tok = self._token
@@ -289,7 +345,7 @@ class CasxClient:
             headers["Content-Type"] = "application/json"
         req = urllib.request.Request(self.base + path, data=body, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            with _open_no_redirect(req, timeout=timeout) as resp:
                 raw = resp.read().decode("utf-8", "replace")
                 parsed = json.loads(raw) if raw else {}
                 if "/share/preview" in path or "/run" in path:
@@ -323,7 +379,7 @@ class OpenListClient:
     """带本地缓存与 401 自动重登的 OpenList 客户端。"""
 
     def __init__(self, base=OL_BASE, token_file=OL_TOKEN_FILE, pw_file=OL_PW_FILE):
-        self.base = base.rstrip("/")
+        self.base = _validate_service_base(base, "openlist").rstrip("/")
         self.token_file = token_file
         self.pw_file = pw_file
         self._login_lock = threading.Lock()
@@ -352,7 +408,7 @@ class OpenListClient:
                 headers={"Content-Type": "application/json"},
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=45) as resp:
+            with _open_no_redirect(req, timeout=45) as resp:
                 tok = json.loads(resp.read().decode())["data"]["token"]
             tmp = f"{self.token_file}.tmp.{os.getpid()}.{threading.get_ident()}"
             with open(tmp, "w", encoding="utf-8") as f:
@@ -364,6 +420,8 @@ class OpenListClient:
 
     @serial_api_request
     def request(self, method, path, payload=None, timeout=120, _retry=True):
+        if not path.startswith("/") or path.startswith("//") or "://" in path or any(ord(ch) < 32 for ch in path):
+            raise ValueError("invalid_openlist_api_path")
         if not self._token:
             self.login()
         used_tok = self._token
@@ -374,7 +432,7 @@ class OpenListClient:
         headers = {"Content-Type": "application/json", "Authorization": used_tok}
         req = urllib.request.Request(self.base + path, data=body, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            with _open_no_redirect(req, timeout=timeout) as resp:
                 d = json.loads(resp.read().decode())
                 if d.get("code") == 401 and _retry:
                     self.login(prev_bad_token=used_tok)
