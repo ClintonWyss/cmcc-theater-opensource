@@ -20,7 +20,7 @@
 > **架构前提与部署边界（请先阅读）**
 > 1. **单机 Linux / NAS 部署**：默认设计面向单台 Linux 主机或 NAS（Docker Engine + Docker Compose v2；可选宿主机 Python 3.10+ Cron 或独立 `ft-worker` 容器）。
 > 2. **第三方独立上游容器镜像**：`cloud-auto-save-x`（`ozoo0/cloud-auto-save-x:v1.0.9`，AGPL-3.0）、`openlist` / `ft-webdav`（`openlistteam/openlist:v4.2.10`，AGPL-3.0）、`pansou`（MIT）与可选 `lucky`（`gdy666/lucky:v3.8.1`，MIT）均作为独立上游容器镜像在运行时编排调用；本仓库以 MIT 协议开源，仅包含编排脚本、防误删护栏、网关安全模板、加密备份与原生网页控制中心，不含上游 AGPL 组件源码，详见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
-> 3. **Web 控制台与后台调度彻底解耦**：`ft-web` 专注 HTTP 看板与配置管理，默认不挂载宿主机 `data/`、`strm_raw/`、`.admin_pw` 或 Docker Socket；后台定时巡检可通过 `FT_SCHEDULER_OWNER=worker` 交给独立的 `ft-worker` 容器（`--profile worker`），或保持 `FT_SCHEDULER_OWNER=host` 由宿主机 Cron 驱动，经 `_fill/scheduler.lock` 严防双调度互踩。
+> 3. **Web 控制台与后台调度彻底解耦**：`ft-web` 专注 HTTP 看板与配置管理，默认不挂载宿主机 `data/`、`strm_raw/`、`.admin_pw` 或 Docker Socket；后台定时巡检可通过 `FT_SCHEDULER_OWNER=worker` 交给独立的 `ft-worker` 容器（`--profile worker`，经 `_fill/scheduler.lock` 单写者协调），或保持 `FT_SCHEDULER_OWNER=host` 由宿主机 Cron 驱动。注意：宿主机 Cron 不读取 `FT_SCHEDULER_OWNER`，切换为 `worker` 前请停用宿主机 crontab 条目以避免重复调度。
 
 ---
 
@@ -108,7 +108,7 @@ docker compose -f docker/docker-compose.playback-pilot.yml --env-file .env up -d
 启动后在浏览器访问 `http://<FT_HOST_LAN_IP>:8080` 进入控制中心（建议仅在局域网或反向代理 HTTPS 下访问）。
 
 ### 第 3 步：配置宿主机凭据与 Cron 编排
-容器启动仅提供核心服务与网页控制中心；全自动追更、53 项体检、STRM 双缓冲发布与加密备份需在宿主机完成 `.admin_pw` / `.openlist_token` 等本地凭据初始化并安装 `configs/cron/crontab.example`，详见 [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)。
+容器启动仅提供核心服务、网页控制中心与可选的 `ft-worker` 调度容器（`--profile worker`）；全自动追更、53 项体检、3 层哈希去重与暂存清理、STRM 双缓冲发布与加密备份需在宿主机或 `ft-worker` 中运行，并在宿主机完成 `.admin_pw` / `.openlist_token` 等本地凭据初始化后安装 `configs/cron/crontab.example`（使用 `ft-worker` 时请停用宿主机 crontab），详见 [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)。
 
 > **严格只读观测模式（可选加固）**：默认 `docker/docker-compose.yml` 为 `ft-web` 挂载了 `../_fill:/app/_fill:rw` 与 `../.env:/app/.env:rw`（受 `FT_WEB_ADMIN_PASSWORD` 密码认证保护，且兼容 Linux 单文件 bind-mount 写入），以便在网页端完成配置保存、Nginx 规则生成与连通性检测。如需物理只读观测，将两行末尾 `:rw` 改为 `:ro` 重启 `ft-web` 即可（所有写操作将返回 `rc=78`）。
 
@@ -127,7 +127,7 @@ docker run -d --rm -p 127.0.0.1:18080:8080 -e FT_WEB_DEMO_MODE=true --name ft-we
 docker stop ft-web-demo && docker rmi ft-web-demo
 ```
 
-### 方式 B：本机源码启动（需要 Python 3.11+ 与 Node 20+）
+### 方式 B：本机源码启动（需要 Python 3.10+ 与 Node 20+；CI 与容器使用 Python 3.12 / Node 22）
 ```bash
 # 1. 编译前端静态页面至 web/dist/
 cd web/frontend && npm install && npm run build && cd ../..
@@ -154,9 +154,10 @@ FT_WEB_DEMO_MODE=true FT_WEB_PORT=8080 \
 ├── THIRD_PARTY_NOTICES.md             # 第三方独立上游容器镜像与许可证边界说明
 ├── FEATURE_MAP.md                     # 功能地图、接口说明与自检手册
 ├── docker/
-│   ├── docker-compose.yml             # 核心服务栈 + ft-web 控制中心 (+ 可选 edge 反代)
+│   ├── docker-compose.yml             # 核心服务栈 + ft-web 控制中心 (+ 可选 edge 反代 / worker 调度容器)
 │   ├── docker-compose.playback-pilot.yml  # 独立测试播放通道侧车
 │   ├── web/Dockerfile                 # ft-web 多阶段镜像（前端构建 -> Python 3.12 单端口托管）
+│   ├── worker/Dockerfile              # ft-worker 轻量 Python 3.12 调度镜像（无 Node / 无 Docker Socket）
 │   ├── host/                          # 可选宿主机守护单元与动态 IPv6 守护
 │   └── pansou/                        # 找片服务启动守护与并发稳定性补丁
 ├── web/
@@ -164,19 +165,25 @@ FT_WEB_DEMO_MODE=true FT_WEB_PORT=8080 \
 │   ├── frontend/                      # React + TypeScript + Tailwind 暗黑工业级控制中心前端
 │   └── e2e/                           # Playwright 端到端自动验收、零 Emoji 断言与截图脚本
 ├── configs/
+│   ├── core.manifest.yaml             # Core 层组件/模块边界清单
 │   ├── nginx/                         # 外网访问与防扫描配置模板 + 纯 Python .env 渲染脚本
 │   ├── reverse-proxy/                 # 边缘 HTTPS 反代与地区白名单参考模板
-│   ├── policy/                        # 片库过滤策略模板
+│   ├── policy/                        # 片库过滤/去重策略模板
 │   ├── cron/                          # 宿主机定时维护任务模板
 │   ├── client/                        # 可选控制端辅助配置模板
 │   └── llm.env.example                # 可选智能片名核对配置模板
+├── addons/
+│   └── manifest.yaml                  # Optional Addons 边界清单
 ├── scripts/
 │   ├── lib/                           # 公共工具库（统一配置读取、防冲突锁继承与安全校验）
 │   ├── checks/                        # 系统 53 项模块化体检
 │   ├── client/                        # 控制端辅助 CLI、提醒转发与离线监控
 │   ├── git-hooks/                     # 提交前语法、密钥防泄露与基础单测钩子
 │   ├── ft_contract_lint.py            # 语法、私有路径、密钥、断链导入与零 Emoji 静态检查
+│   ├── ft_import_smoke.py             # 全模块运行时导入冒烟检查（CI 校验）
 │   ├── ft_verify.py                   # 一键 7 阶段全链路自检脚本（含 live_mode_smoke 与 --with-e2e）
+│   ├── ft_worker.py / ft_scheduler_guard.py  # 可选独立调度容器与单所有者调度守卫
+│   ├── ft_hash_dedup.py / lib/ft_hash_dedup.py  # 3 层 SHA-256 全树去重与云暂存 TTL 清理
 │   └── ft_*.py / casx_*.py            # 片库同步、防误删守卫、追更补源、字幕海报与加密备份脚本
 ├── tests/
 │   ├── test_core_invariants.py        # 核心安全不变量与静态检查回归测试

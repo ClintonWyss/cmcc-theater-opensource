@@ -11,4 +11,5 @@ This glossary explains project-specific terms referenced in the README and manag
 - **Tier 1 / Tier 2 / Tier 3 Sources**:
   - *Tier 1*: Direct CMCC 139 cloud share links (fastest, zero local disk transit).
   - *Tier 2 / Tier 3 (Optional Addon)*: Secondary cloud drives (`guangya` / `115`) used as a nightly fallback when a show has no 139 share yet.
-- **Decoupled Worker (`ft-worker`)**: An optional slim Python container (`--profile worker`) that runs periodic maintenance jobs outside `ft-web`, coordinated with host cron via `FT_SCHEDULER_OWNER` so scheduled jobs never collide.
+- **Decoupled Worker (`ft-worker`)**: An optional slim Python container (`--profile worker`) that runs periodic maintenance jobs outside `ft-web` and honors `FT_SCHEDULER_OWNER` so `ft-worker` stays passive when host cron owns scheduling. Host cron itself does not read `FT_SCHEDULER_OWNER`; disable host crontab entries when switching ownership to `worker`.
+- **3-Layer Hash Dedup & Staging TTL GC (`hash_dedup`)**: Full-tree SHA-256 duplicate detection with deterministic keep priority, fail-closed cross-TMDB conflict reporting, and TTL-based cloud staging reclamation (`staging_ttl_days`, `protect_restricted_review`).

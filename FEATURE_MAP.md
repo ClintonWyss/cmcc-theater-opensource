@@ -17,8 +17,8 @@ Single-page user and agent reference mapping UI entrypoints, stable `data-testid
 
 | Method & Path | Auth Required | Write Gate / Container Scope | Purpose & Expected Contract |
 | :--- | :---: | :--- | :--- |
-| `GET /api/health` | No | Read-only | Liveness probe; returns `{"status": "ok", "mode": "demo" \| "live"}`. |
-| `GET /api/auth/session` | No | Read-only | Current auth status, `mode`, and `writes_enabled` boolean. |
+| `GET /api/health` | No | Read-only | Liveness probe; returns `{"status": "ok", "mode": "demo" \| "live", "version": "2.0.0"}`. |
+| `GET /api/auth/session` | No | Read-only | Current auth status, `mode`, `writes_enabled`, `password_configured`, demo-only `demo_hint`, and unified 6-code `exit_code_catalog`. |
 | `POST /api/auth/login` | No | Rate-limited (429) | Constant-time UTF-8 credential check; 401 on mismatch, 429 on burst failure, sets HMAC-SHA256 signed `HttpOnly` cookie on success. |
 | `POST /api/auth/logout` | No | Session | Clears session cookie. |
 | `GET /api/overview` | Yes (401) | Read-only | Probe/snapshot-derived topology (`unknown` if absent), endpoints, STRM circuit-breaker flag, summary metrics. |
@@ -27,13 +27,15 @@ Single-page user and agent reference mapping UI entrypoints, stable `data-testid
 | `GET /api/config` | Yes (401) | Read-only | Allowlisted config fields with secret keys masked (`configured`/`hint`, never raw secret). |
 | `PUT /api/config` | Yes (401) | `writes_enabled` + `.env:rw` | Persists allowlisted settings atomically (`0600`, `$`-safe quoting); 403 fail-closed when password unset or `.env` read-only. |
 | `POST /api/actions/healthcheck` | Yes (401) | Container-safe | Runs bounded HTTP probes across `ft-net` services (or full 53-item `ft_healthcheck.py` when host `data/app.db` is present); returns unified `exit_meta`. |
-| `POST /api/actions/vod` | Yes (401) | `search`: Read-only; `enqueue`/`delete`: Host-only | `search` queries `FT_PANSOU_URL/api/search` (zero Emoji/Markdown); Live `enqueue`/`delete` fail closed with `rc=78` + host CLI guide. |
-| `POST /api/actions/strm-publish` | Yes (401) | Host-only (`strm_raw/` + `strm/`) | Runs `ft_strm_publish.py` with `FT_WRITER_OWNER` lock inheritance on host; returns `rc=78` + host CLI guide inside default container. |
-| `POST /api/actions/relay` | Yes (401) | `dry_run=true`: Container-safe; `false`: Host-only | `dry_run=true` runs `ft_relay_pipeline.py status --json`; `dry_run=false` runs `run-night-window --execute --ignore-window --json` on host or returns `rc=78` in default container. |
-| `POST /api/actions/pilot` | Yes (401) | Host-only sidecar | In Live mode returns `rc=78` + read-only `pilot_enabled` + `docker-compose.playback-pilot.yml` CLI command (never ignores `enabled`). |
+| `POST /api/actions/vod` | Yes (401) | `search`: Read-only; `enqueue`/`delete`: `writes_enabled` + Host-only | `search` queries `FT_PANSOU_URL/api/search` (zero Emoji/Markdown); Live `enqueue`/`delete` fail closed with `rc=78` + host CLI guide. |
+| `POST /api/actions/strm-publish` | Yes (401) | `writes_enabled` + Host-only (`strm_raw/` + `strm/`) | Runs `ft_strm_publish.py` with `FT_WRITER_OWNER` lock inheritance on host; returns `rc=78` + host CLI guide inside default container. |
+| `POST /api/actions/relay` | Yes (401) | `dry_run=true`: Container-safe; `false`: `writes_enabled` + Host-only | `dry_run=true` runs `ft_relay_pipeline.py status --json`; `dry_run=false` runs `run-night-window --execute --ignore-window --json` on host or returns `rc=78` in default container. |
+| `POST /api/actions/pilot` | Yes (401) | `writes_enabled` + Host-only sidecar | In Live mode returns `rc=78` + read-only `pilot_enabled` + `docker-compose.playback-pilot.yml` CLI command (never ignores `enabled`). |
 | `POST /api/actions/render-nginx` | Yes (401) | `writes_enabled` + `writer.lock` | Runs pure-Python `.env` Nginx renderer (`render-nginx.sh`) and checks rendered syntax / zero `${FT_*}` placeholders. |
 | `POST /api/demo/circuit-breaker` | Yes (401) | Demo only (404 in Live) | Toggles STRM pause banner in demo mode for UI/E2E verification. |
-| `GET /{full_path:path}` | No | Read-only | Serves compiled Vite SPA (`index.html` with `#root` + static assets). |
+| `GET /{full_path:path}` | No | Read-only | Serves compiled Vite SPA (`index.html` with `#root` + static assets); unknown `/api/*` paths return `404` JSON `{"detail": "API endpoint not found"}`. |
+
+Request body schemas: `POST /api/auth/login` `{username, password}`; `POST /api/actions/vod` `{action: "search"|"delete"|"enqueue", title, media_type: "movie"|"tv"|"anime", priority: "normal"|"high", confirm: bool}`; `POST /api/actions/relay` `{dry_run: bool}`; `POST /api/actions/pilot` `{enabled: bool}`; `PUT /api/config` `{updates: dict[str, str]}`; `POST /api/demo/circuit-breaker` `{enabled: bool | null}`.
 
 ## 3. Unified 6-Code Exit Contract (`web/backend/exit_codes.py`)
 
@@ -56,9 +58,12 @@ Single-page user and agent reference mapping UI entrypoints, stable `data-testid
   - Machine-readable report for CI or agents:
     `python3 scripts/ft_verify.py --json`
 - **Contract Lint Only**: `python3 -W error::SyntaxWarning scripts/ft_contract_lint.py`
+- **Decoupled Worker Smoke**: `python3 scripts/ft_worker.py --once --dry-run --json` (and `--health --json` to check `_fill/worker_heartbeat.json` freshness)
 - **Key Backend Pipeline Scripts (Host Cron / CLI)**:
   - `scripts/ft_p0_probe.py`: P0 entry & 302/CDN Range 206 probe
   - `scripts/ft_healthcheck.py`: 53-item structured health audit (`--json [path]`, 5-module `source_sha256`)
   - `scripts/ft_strm_publish.py`: Atomic dual-buffer STRM publisher with delete-limit circuit breaker
   - `scripts/ft_nas_alert.py`: Alert triage & L3 auto-heal breaker
+  - `scripts/ft_hash_dedup.py` + `scripts/lib/ft_hash_dedup.py`: 3-layer SHA-256 full-tree dedup and cloud staging TTL GC (`hash_dedup` policy block)
+  - `scripts/ft_worker.py` + `scripts/ft_scheduler_guard.py`: Optional `ft-worker` container scheduler (`--profile worker`) and `FT_SCHEDULER_OWNER` single-owner guard
   - `configs/nginx/render-nginx.sh`: Pure-Python `.env` parameterized read-only WebDAV/302 Nginx template renderer

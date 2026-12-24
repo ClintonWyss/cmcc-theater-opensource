@@ -15,7 +15,7 @@ This project implements a decoupled, zero-bandwidth-relay home theater pipeline 
        └── 2. Stream Video Playback
               HTTPS :${FT_PUBLIC_PORT} -> Edge TLS Proxy
               -> Nginx (${FT_MV_DOMAIN}/dl/auto/*, Rate-Limited + Auto-Ban)
-              -> CASX Backend (:9000)
+              -> CASX Backend (:9000 internal; host-published Nginx :${FT_CASX_PORT:-5115})
               -> HTTP 302 Redirect -> CMCC 139 Official CDN (*.cmecloud.cn / *.mcloud.139.com)
               (Actual 4K video traffic streams directly from CMCC official CDN!)
 ```
@@ -38,3 +38,6 @@ This project implements a decoupled, zero-bandwidth-relay home theater pipeline 
    - Daily encrypted backups (`scripts/ft_backup_export.py`) use `age` X25519 public-key encryption inside a `noswap` tmpfs workspace — the server holds only the public key, never the decryption private key.
 5. **Independent Third-Party Upstream Containers**:
    - Runtime container services (`cloud-auto-save-x`, `openlist` / `ft-webdav`, `pansou`, and optional `lucky`) are orchestrated as independent unmodified upstream open-source images over Docker networks and HTTP APIs; see [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) for upstream repositories and license boundaries (AGPL-3.0 / MIT).
+6. **Decoupled Scheduler Ownership & 3-Layer Hash Dedup**:
+   - `ft-web` remains a lightweight read-mostly HTTP console; optional `ft-worker` (`docker compose -f docker/docker-compose.yml --env-file .env --profile worker up -d`) executes allowlisted periodic jobs (`healthcheck`, `transit_gc`, `hash_dedup`, `chart_sync`, `strm_publish`, `naming_audit`) under `_fill/scheduler.lock` with heartbeat `_fill/worker_heartbeat.json`. `ft_worker.py` honors `FT_SCHEDULER_OWNER` (`host`/`worker`/`disabled`); host cron does not read this flag, so disable host crontab entries when `worker` owns scheduling.
+   - `scripts/lib/ft_hash_dedup.py` + `scripts/ft_hash_dedup.py` (v1.2.2) implement a 3-layer SHA-256 full-tree dedup and cloud staging TTL GC: full-tree `contentHash` scan, deterministic theater keep priority with cross-TMDB conflict fail-closed report (`_fill/hash_dedup_conflicts.json`), and staging TTL reclamation (`hash_dedup.staging_ttl_days`, `hash_dedup.protect_restricted_review`) wired into `ft_morning_pipeline.py` (`2b.hash_dedup_gc`) and `ft-worker` (`hash_dedup` job).

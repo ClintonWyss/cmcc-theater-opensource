@@ -46,6 +46,24 @@ All scripts load `.env` automatically from `FT_ENV_FILE` or `<FT_BASE_DIR>/.env`
 | `FT_WEB_ADMIN_PASSWORD` | *(empty)* | Web Console | Admin password (unset in LIVE mode enforces fail-closed read-only write gate) |
 | `FT_WEB_SESSION_SECRET` | *(empty)* | Web Console | HMAC-SHA256 signing secret for `ft_web_session` cookies |
 | `FT_WEB_DEMO_MODE` | `false` | Web Console | Enables zero-NAS high-fidelity DEMO preview (`true` / `false`) |
+| `FT_WEB_BIND_HOST` | `0.0.0.0` | Web Console | Bind address for direct `python -m web.backend.main` runs (container image defaults to `0.0.0.0`) |
+| `FT_WEB_LOGIN_MAX_ATTEMPTS` / `FT_WEB_LOGIN_WINDOW_SEC` / `FT_WEB_LOGIN_LOCKOUT_SEC` / `FT_WEB_RATE_LIMIT_MAX_KEYS` | `5` / `60` / `60` / `4096` | Web Console | Optional login sliding-window rate-limit tuning |
+| `FT_SCHEDULER_OWNER` | `host` | Scheduler | `host` (default) / `worker` (`ft-worker` container) / `disabled`; enforced by `ft_worker.py` via `ft_scheduler_guard.py` (host cron does not consult it) |
+| `FT_WORKER_INTERVAL_SEC` | `900` | Scheduler | `ft-worker` polling interval in seconds (minimum `30`) |
+| `FT_WORKER_JOBS` | `healthcheck,transit_gc` | Scheduler | Comma-separated allowlisted jobs: `healthcheck`, `transit_gc`, `hash_dedup`, `chart_sync`, `strm_publish`, `naming_audit` |
+| `FT_POLICY_PATH` | `<FT_BASE_DIR>/ft_policy.json` | Policy | Optional policy JSON override for `scripts/lib/ft_content_filter.py` |
+| `FT_JOBS_DB` | `<FT_BASE_DIR>/_fill/jobs.db` | Observability | Job ledger SQLite path for `scripts/ft_job.py` |
+| `FT_HEALTH_JSON_DEFAULT` | `/tmp/ft_health.json` | Health | Default `ft_healthcheck.py --json` output path when no path argument is given |
+| `FT_DNS_PRIMARY` / `FT_DNS_SECONDARY` | `223.5.5.5` / `119.29.29.29` | Network | Container DNS servers (docker-compose) |
+| `FT_CASX_PORT` / `FT_OPENLIST_PORT` / `FT_WEBDAV_PORT` / `FT_PANSOU_PORT` / `FT_PLAYBACK_PILOT_PORT` / `FT_PROXY_ADMIN_PORT` | `5115` / `5245` / `5246` / `17080` / `9011` / `16601` | Ports | Host/internal service ports |
+| `FT_CASX_ORIGIN` / `FT_PANSOU_EDGE_URL` | `http://127.0.0.1:${FT_CASX_PORT}` / *(empty)* | API | CASX root URL override and optional remote PanSou fallback |
+| `FT_WEBDAV_USER_B64_PREFIX` / `FT_TRUSTED_PROXY_IP` | auto-computed / *(empty)* | Gateway | Nginx Basic-Auth prefix and trusted proxy IP/CIDR |
+| `FT_CLOUD_MOUNT_SECONDARY` / `FT_CLOUD_MOUNT_TERTIARY` / `FT_139_ACCOUNT_NAME` | `/secondary_cloud` / `/115` / `CMCC-139-Main` | Cloud | Optional relay mount prefixes and 139 display label |
+| `FT_PANSOU_IMAGE` / `FT_PANSOU_CHANNELS` / `FT_PANSOU_PLUGINS` | `ghcr.io/fish2018/pansou-web:latest` / *(empty)* / *(empty)* | Search | PanSou image and channel/plugin configuration |
+| `FT_NET_IFACE` / `FT_IPV6_SUFFIX` / `FT_IPV6_PROBE_TARGETS` / `FT_IPV6_COOLDOWN_FILE` / `FT_IPV6_COOLDOWN_SEC` | `eth0` / *(empty)* / `2400:3200::1,2400:3200:baba::1` / `/run/cmcc-theater-ipv6-guard.last_rebind` / `180` | IPv6 Guard | Optional host IPv6 guard settings |
+| `FT_PROXY_ADMIN_URL` | `http://127.0.0.1:${FT_PROXY_ADMIN_PORT}` | Edge Proxy | Optional Lucky admin URL override |
+
+Additional control-node and advanced variables (`FT_CLIENT_HOME`, `FT_CLIENT_CONFIG`, `FT_AGE_KEY_FILE`, `FT_ENC_PASSPHRASE_FILE`, `FT_GH_TOKEN`, `FT_OPENLIST_ADMIN_PW`, `FT_HOST_SYSTEMD_TIMERS`, `FT_PILOT_REGISTRY`, `FT_PILOT_CDN_HOSTS`, `FT_CASX_BACKEND_HOST`, `FT_CASX_BACKEND_PORT`, `FT_RELAY_TMP_DIR`, `FT_WEBDAV_MEDIA_PREFIX`, etc.) are documented in [`DEPLOYMENT.md`](DEPLOYMENT.md#optional-control-node--advanced-environment-variables). Internal/test-only variables (`FT_ENV_FILE`, `FT_PROJECT_ROOT`, `FT_WRITER_OWNER`, `FT_PIPELINE_ACTIVE`, `FT_JOB_NAME`, `FT_E2E_*`, `FT_HC_*`, `FT_NGINX_OUT_DIR`, `FT_CASX_CONTAINER`, `FT_NATIVE_PREVIEW_*`) are set by scripts or tests and are not user configuration.
 
 ---
 
@@ -53,13 +71,14 @@ All scripts load `.env` automatically from `FT_ENV_FILE` or `<FT_BASE_DIR>/.env`
 
 | Service | Container | Internal Bind | Health Endpoint | Role |
 |---|---|---|---|---|
-| **CASX + Nginx** | `cloud-auto-save-x` | `127.0.0.1:5115` | `GET /api/health` | Auto-save engine, raw STRM generator, `/dl/*` 302 gateway |
-| **Read-Only WebDAV** | `ft-webdav` | `127.0.0.1:5246` | `GET /ping` (`pong`) | Rootless OpenList mounting `./strm:/data:ro` exclusively |
-| **Cloud Backend** | `openlist-theater` | `127.0.0.1:5245` | `GET /ping` (`pong`) | Cloud drive mounts (`/139`, secondary, `/115`) & API |
-| **Resource Search** | `pansou` | `127.0.0.1:17080` | `GET /api/health` | Multi-channel search aggregation |
+| **CASX + Nginx** | `cloud-auto-save-x` | `${FT_HOST_LAN_IP:-127.0.0.1}:${FT_CASX_PORT:-5115}` | `GET /api/health` | Auto-save engine, raw STRM generator, `/dl/*` 302 gateway (internal CASX backend `:9000`) |
+| **Read-Only WebDAV** | `ft-webdav` | `127.0.0.1:${FT_WEBDAV_PORT:-5246}` | `GET /ping` (`pong`) | Rootless OpenList mounting `./strm:/data:ro` exclusively |
+| **Cloud Backend** | `openlist-theater` | `${FT_HOST_LAN_IP:-127.0.0.1}:${FT_OPENLIST_PORT:-5245}` | `GET /ping` (`pong`) | Cloud drive mounts (`/139`, secondary, `/115`) & API |
+| **Resource Search** | `pansou` | `${FT_HOST_LAN_IP:-127.0.0.1}:${FT_PANSOU_PORT:-17080}` | `GET /api/health` | Multi-channel search aggregation |
 | **Playback Pilot** | `ft-playback-pilot` | `ft-net:9011` *(internal only)* | `GET /healthz` | Revocable per-device playback token sidecar |
-| **Web Console** | `ft-web` | `127.0.0.1:${FT_WEB_PORT:-8080}` | `GET /api/health` | Native single-port FastAPI + React SPA operations console |
-| **Edge Proxy** *(opt)* | `lucky-edge` | `:${FT_PUBLIC_PORT}` | `GET /` on `:16601` | TLS termination, DDNS, CN+LAN geo-allowlist |
+| **Web Console** | `ft-web` | `${FT_HOST_LAN_IP:-127.0.0.1}:${FT_WEB_PORT:-8080}` | `GET /api/health` | Native single-port FastAPI + React SPA operations console |
+| **Background Worker** *(opt)* | `ft-worker` | `ft-net` *(internal only, no published ports)* | `python3 /app/scripts/ft_worker.py --health` | Optional decoupled scheduler (`--profile worker`), `FT_SCHEDULER_OWNER` + `_fill/scheduler.lock` |
+| **Edge Proxy** *(opt)* | `lucky-edge` | host network `:${FT_PUBLIC_PORT}` | `GET /` on `:${FT_PROXY_ADMIN_PORT:-16601}` | TLS termination, DDNS, CN+LAN geo-allowlist |
 
 ---
 
@@ -84,12 +103,16 @@ All scheduled jobs and Web API wrappers **MUST** interpret exit codes consistent
 - `python3 scripts/ft_job.py --name <job> --every <min> [--lock <path>] [--timeout <sec>] [--finding-rc 2] -- <cmd...>`
   - Unified wrapper: manages `flock`, process-group timeout (`SIGTERM -> SIGKILL`), and records run telemetry (`rc`, `duration`, `err_tail`) into `_fill/jobs.db`.
 - `python3 scripts/ft_morning_pipeline.py`
-  - Daily serial+parallel maintenance DAG (maintain → dedup → archive → placeholders → 139 snapshot → patrol → audits → healthcheck).
+  - Daily serial+parallel maintenance DAG (maintain → dedup → `2b.hash_dedup_gc` → archive → placeholders → 139 snapshot → patrol → audits → healthcheck).
+- `python3 scripts/ft_worker.py [--once] [--dry-run] [--health] [--jobs <csv>] [--interval <sec>] [--json]`
+  - Optional `ft-worker` container scheduler: runs allowlisted jobs (`healthcheck`, `transit_gc`, `hash_dedup`, `chart_sync`, `strm_publish`, `naming_audit`) under `_fill/scheduler.lock` and writes `_fill/worker_heartbeat.json`; `--health` checks heartbeat freshness.
+- `python3 scripts/ft_scheduler_guard.py --caller {host|worker} [--json]`
+  - Single-owner guard for `FT_SCHEDULER_OWNER` (`host` / `worker` / `disabled`); exits `0` when allowed, `78` when blocked. Honored by `ft_worker.py`; host cron does not call it automatically.
 
 ### 4.2 Health Checks, Probes & Alerting
 - `python3 scripts/ft_healthcheck.py [--json [output_path]]`
   - Read-only 53-item modular health check (`scripts/checks/{core,library,ops,platform}_checks.py`: 20 core + 9 library + 6 ops + 18 platform; emits 5-module `source_sha256`).
-- `python3 scripts/ft_p0_probe.py [--dry-run]`
+- `python3 scripts/ft_p0_probe.py [--dry] [--with-302] [--no-recheck]`
   - Bounded 5-minute P0 liveness probe: CASX `/api/health`, `ft-webdav` `/ping` + `/dav/` auth gate + PROPFIND/Range GET, IPv6 TLS (`mv` + `dav`), and real STRM `302 -> 139 CDN` 64 KiB Range 206 verification (with restricted-clip SHA-256 detection).
 - `python3 scripts/ft_nas_alert.py [--from-cache]`
   - Runs self-heal actions first, applies P0/P1/P2 debounce rules, writes `_fill/nas_alert_state.json` and `_fill/personal_feishu_outbox.json`. Zero external network credentials required on server.
@@ -111,7 +134,7 @@ All scheduled jobs and Web API wrappers **MUST** interpret exit codes consistent
   - Tails `/var/log/nginx/public-audit.log` (bounded reverse chunk read), aggregates IPv4 `/32` and public IPv6 `/64`, auto-bans `401/403/404/429/dl302` abuse into `nginx-public/public-deny.inc` (24h TTL) and reloads Nginx.
 - `python3 scripts/ft_minute_guards.py`
   - 1-minute scheduler combining `ft_public_ban.py` and `ft_strm_publish.py`.
-- `python3 scripts/ft_playback_pilot.py --registry <path> {issue|revoke|export|serve}`
+- `python3 scripts/ft_playback_pilot.py --registry <path> {init|bind|issue|revoke|status|export|serve}`
   - Manages revocable per-device playback capability tokens and runs the isolated `/pilot/` sidecar HTTP server.
 
 ### 4.4 Auto-Save, Watchdog, Gap Healing & Multi-Cloud Relay
@@ -123,11 +146,13 @@ All scheduled jobs and Web API wrappers **MUST** interpret exit codes consistent
   - Cross-checks enabled & auto-stalled tasks against live TMDB aired episode counts (detecting middle episode gaps `1..official`) and queues clean 139 switch or multi-cloud relay remediation.
 - `python3 scripts/ft_chart_sync.py [--auto-enqueue] [--notify] [--json]`
   - Chart-driven discovery, TMDB dedup, and 3-cloud availability probe.
-- `python3 scripts/ft_relay_pipeline.py {status|queue-list|plan|enqueue|run-night-window} [--execute] [--json]`
+- `python3 scripts/ft_relay_pipeline.py {self-test|plan|enqueue|run-once|run-night-window|status} [--execute] [--dry-run] [--json]`
   - Controlled 3-cloud relay pipeline (139 direct → secondary → 115 low-frequency fallback) via isolated `FT_TRANSIT_DIR` with disk watermarks (`<100 GiB` pause, `>=150 GiB` resume, `<=150 GiB/day` write cap), `lib/ft_139_uploader.py` native 100 MiB chunked 139 upload, byte-size + 64 KiB Range verification, and restricted-clip hash interception.
+- `python3 scripts/ft_hash_dedup.py [--dry-run|--apply] [--cloud-root <path>] [--ttl-days <days>] [--include-non-video] [--no-protect-restricted-review] [--scan-json <path>] [--resolve-delete-fid <fid>] [--purge-unit <path>] [--finding-rc] [--json]`
+  - 3-layer SHA-256 full-tree dedup and cloud staging TTL GC (v1.2.2): Layer 1 full-tree `contentHash` scan, Layer 2 theater keep-priority with cross-TMDB conflict fail-closed report (`_fill/hash_dedup_conflicts.json`), Layer 3 staging TTL GC (`staging_ttl_days`, default 7) with `protect_restricted_review` default true; policy block `hash_dedup` in `ft_policy.json`.
 - `python3 scripts/ft_transit_gc.py [--apply]`
   - Reclaims expired (`>24h`) orphan files strictly inside `FT_TRANSIT_DIR` (refuses to touch OpenList temp dirs).
-- `python3 scripts/ft_episode_normalize.py [--apply]`
+- `python3 scripts/ft_episode_normalize.py [--dry-run] [--publish] (--task-id <id> | --savepath <path>) [--title <title>] [--year <year>] [--episodes <spec>]`
   - Standardizes messy cloud filenames to `Title (Year) - S01E##.ext` via 0-byte cloud rename + STRM rebuild.
 - `python3 scripts/ft_feishu_vod.py --stdin-json`
   - JSON stdin interface for VOD search, delete preview, and task lookup (recommended primary integration point for Phase-2 Web VOD search).
@@ -160,6 +185,11 @@ Phase-2 Web Management Console should treat `_fill/` and `data/` files as **read
 | `_fill/api139_budget.json` | JSON | `lib/ft_guards.py` | Daily 139 Cloud API request counter vs soft budget (`15000`) |
 | `_fill/task_lifecycle.json` | JSON | `lib/ft_task_lifecycle.py` | `manual_abandoned` vs `auto_stalled` task lifecycle state |
 | `_fill/relay_queue.json` / `waterfall_jobs.json` | JSON | `ft_relay_pipeline.py` | Multi-cloud relay queue, job status, daily GiB budget |
+| `_fill/hash_dedup_report.json` | JSON | `ft_hash_dedup.py` | Latest 3-layer hash dedup & staging GC plan/execution report |
+| `_fill/hash_dedup_conflicts.json` | JSON | `ft_hash_dedup.py` | Fail-closed cross-TMDB conflict groups and protected restricted-review units |
+| `_fill/worker_heartbeat.json` | JSON | `ft_worker.py` | Last worker cycle status, configured owner, job results, freshness timestamp |
+| `_fill/scheduler.lock` / `scheduler_owner.json` | `flock` lock / JSON | `ft_scheduler_guard.py` | Single-owner scheduler lock and last owner metadata |
+| `_fill/web_live_probe.json` / `web_healthcheck.json` | JSON | `web/backend/action_runner.py` | Latest container probe snapshot / host healthcheck JSON from Web Console actions |
 | `_fill/backup_export_state.json` & `backup_offsite_ack.json` | JSON | `ft_backup_export.py` / `ft_offsite_sync.py` | Latest encrypted backup timestamp, size, and restore-drill freshness |
 | `_fill/writer.lock` | `flock` lock | `lib/ft_safety.py` | Serializes mutating theater operations — **NEVER force-delete** |
 | `/tmp/ft_139_circuit_breaker.json` | JSON | `lib/ft_clients.py` | Global 139 Cloud rate-limit circuit breaker status |
@@ -171,7 +201,7 @@ Phase-2 Web Management Console should treat `_fill/` and `data/` files as **read
 Implemented in `web/backend/main.py` (single-port FastAPI serving built React SPA from `web/dist/`):
 1. **Authentication, Rate Limit & Fail-Closed Write Gate**:
    - `GET /api/health`: Unauthenticated container health endpoint (`status`, `mode`, `version`).
-   - `GET /api/auth/session`, `POST /api/auth/login`, `POST /api/auth/logout`: HMAC-SHA256 signed (tamper-evident, not encrypted) `HttpOnly`, `SameSite=Lax` cookie (`ft_web_session`) with constant-time UTF-8 credential comparison and sliding-window login rate limiting (`429` + `Retry-After`). All other `/api/*` routes return `401` unless authenticated.
+   - `GET /api/auth/session`, `POST /api/auth/login`, `POST /api/auth/logout`: HMAC-SHA256 signed (tamper-evident, not encrypted) `HttpOnly`, `SameSite=Lax` cookie (`ft_web_session`) with constant-time UTF-8 credential comparison and sliding-window login rate limiting (`429` + `Retry-After`). All other defined `/api/*` routes return `401` unless authenticated; unknown `/api/*` paths return `404` JSON (`{"detail": "API endpoint not found"}`).
    - In `LIVE` mode without `FT_WEB_ADMIN_PASSWORD`, login and mutating endpoints fail closed (`401`/`403`) with explicit operator guidance; mounting `_fill/` read-only (`:ro`) additionally enforces `rc=78` (`SAFETY_BLOCKED`) on writer-lock mutations.
 2. **Zero-139-API Telemetry Endpoints** (local `_fill/*` & `jobs.db?mode=ro` read-only):
    - `GET /api/overview`: Probe/snapshot-derived topology nodes (`unknown` when no live telemetry exists; never hardcoded `ok`), STRM circuit-breaker banner (`strm_publish_paused.json`), P0 probe state, 139 API budget series, 24h job trend, content audit coverage, encrypted backup status, and local outbox.
