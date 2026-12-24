@@ -108,8 +108,11 @@ class TestSharedLocks(unittest.TestCase):
             root = pathlib.Path(td)
             with isolated_fill(root) as fill:
                 path = ft_safety.shared_lock_path("demo.lock")
-                self.assertEqual(pathlib.Path(path).parent, fill / "locks")
-                self.assertFalse(str(path).startswith("/tmp/"))
+                lock_p = pathlib.Path(path)
+                self.assertEqual(lock_p.parent, fill / "locks")
+                self.assertEqual(lock_p.name, "demo.lock")
+                self.assertNotEqual(lock_p.parent.resolve(), pathlib.Path("/tmp").resolve())
+                self.assertNotEqual(lock_p.resolve(), (pathlib.Path("/tmp") / "demo.lock").resolve())
                 self.assertEqual(stat.S_IMODE((fill / "locks").stat().st_mode), 0o700)
                 with ft_safety.acquire_shared_lock("demo.lock", timeout=0):
                     self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)

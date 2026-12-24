@@ -148,7 +148,11 @@ def _load_api_key():
 
 def _record_llm_stat(outcome, detail=""):
     try:
-        st = json.load(open(STATS_FILE, encoding="utf-8")) if os.path.exists(STATS_FILE) else {}
+        if os.path.exists(STATS_FILE):
+            with open(STATS_FILE, encoding="utf-8") as fh:
+                st = json.load(fh)
+        else:
+            st = {}
         if not isinstance(st, dict):
             st = {}
     except Exception:

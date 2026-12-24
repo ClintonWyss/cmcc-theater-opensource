@@ -10,7 +10,7 @@ services:
   ft-multidrive-gateway:
     image: python:3.11-slim
     container_name: ft-multidrive-gateway
-    user: "${FT_UID:-1000}:${FT_GID:-1000}"
+    user: "${PUID:-1000}:${PGID:-1000}"
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
@@ -68,4 +68,4 @@ services:
 networks:
   ft-net:
     external: true
-    name: "${FT_COMPOSE_NETWORK:-docker_ft-net}"
+    name: "${FT_COMPOSE_NETWORK:-cmcc-theater_ft-net}"

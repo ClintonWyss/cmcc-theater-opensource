@@ -128,6 +128,7 @@ jobs:
           docker compose -f docker/docker-compose.yml --profile edge config -q
           docker compose -f docker/docker-compose.yml --profile worker config -q
           docker compose -f docker/docker-compose.playback-pilot.yml config -q
+          docker compose -f docker/docker-compose.multidrive.yml config -q
           # Verify zero duplicate host port bindings across ALL services in rendered compose config
           for lan_ip in "" "127.0.0.1" "192.0.2.10"; do
             FT_HOST_LAN_IP="$lan_ip" docker compose -f docker/docker-compose.yml --profile worker config --format json | python3 -c '
@@ -224,7 +225,7 @@ jobs:
               docker logs ft-web-bindmount-ebusy 2>&1 || true
             fi
             docker rm -f ft-web-bindmount ft-web-bindmount-ebusy >/dev/null 2>&1 || true
-            rm -rf "$TMP_BIND"
+            sudo rm -rf "$TMP_BIND" 2>/dev/null || rm -rf "$TMP_BIND"
           }
           trap cleanup_bind EXIT
 
@@ -270,14 +271,35 @@ jobs:
           echo "[BindMount Non-Root] POST /api/auth/login -> HTTP ${login_code}"
           [ "${login_code}" = "200" ]
 
+          # Case A0 (W3-1 F08 fail-closed): foreign-owned world-writable 0666 .env must be rejected with 403
+          # because non-root UID 1000 cannot tighten permissions to 0600 via fchmod.
+          if [ "$(id -u)" != "1000" ]; then
+            deny_code=$(curl -sS -X PUT -b "$TMP_BIND/cookies-a.txt" -o "$TMP_BIND/put-deny.json" -w "%{http_code}" \
+              -H 'Content-Type: application/json' \
+              -d '{"updates":{"FT_MV_DOMAIN":"mv-should-fail.example.com"}}' \
+              http://127.0.0.1:18081/api/config)
+            echo "[BindMount Fail-Closed 0666] PUT /api/config -> HTTP ${deny_code}: $(cat "$TMP_BIND/put-deny.json")"
+            [ "${deny_code}" = "403" ]
+            grep -q '^FT_MV_DOMAIN=mv\.example\.com$' "$TMP_BIND/.env"
+            echo "Assertion 4a passed: foreign-owned 0666 .env rejected fail-closed (HTTP 403) without mutation."
+          fi
+
+          # Match real NAS deployment ownership/permissions (PUID:PGID 1000:1000, chmod 0600 .env)
+          sudo chown 1000:1000 "$TMP_BIND/.env"
+          sudo chmod 0600 "$TMP_BIND/.env"
+          sudo chown -R 1000:1000 "$TMP_BIND/_fill"
+          sudo chmod 0700 "$TMP_BIND/_fill"
+
           put_code=$(curl -sS -X PUT -b "$TMP_BIND/cookies-a.txt" -o "$TMP_BIND/put-a.json" -w "%{http_code}" \
             -H 'Content-Type: application/json' \
             -d '{"updates":{"FT_MV_DOMAIN":"mv-bindmount-nonroot.example.com"}}' \
             http://127.0.0.1:18081/api/config)
           echo "[BindMount Non-Root] PUT /api/config -> HTTP ${put_code}: $(cat "$TMP_BIND/put-a.json")"
           [ "${put_code}" = "200" ]
-          grep -q '^FT_MV_DOMAIN=mv-bindmount-nonroot\.example\.com$' "$TMP_BIND/.env"
-          echo "Assertion 4 passed: default non-root container saved single-file bind-mounted .env (HTTP 200)."
+          sudo grep -q '^FT_MV_DOMAIN=mv-bindmount-nonroot\.example\.com$' "$TMP_BIND/.env"
+          [ "$(sudo stat -c '%a' "$TMP_BIND/.env")" = "600" ]
+          [ "$(sudo stat -c '%a' "$TMP_BIND/_fill/backups/.env.bak")" = "600" ]
+          echo "Assertion 4b passed: default non-root container saved 0600 single-file bind-mounted .env (HTTP 200) with 0600 backup."
 
           # Case B: Root user container so mkstemp(/app) succeeds and os.replace hits real Linux kernel EBUSY on bind mount
           docker run -d \
@@ -306,10 +328,11 @@ jobs:
             http://127.0.0.1:18082/api/config)
           echo "[BindMount Kernel EBUSY] PUT /api/config -> HTTP ${put_code_b}: $(cat "$TMP_BIND/put-b.json")"
           [ "${put_code_b}" = "200" ]
-          grep -q '^FT_MV_DOMAIN=mv-bindmount-ebusy\.example\.com$' "$TMP_BIND/.env"
+          sudo grep -q '^FT_MV_DOMAIN=mv-bindmount-ebusy\.example\.com$' "$TMP_BIND/.env"
+          [ "$(sudo stat -c '%a' "$TMP_BIND/.env")" = "600" ]
           leftovers=$(docker exec ft-web-bindmount-ebusy sh -c 'ls -A /app/.env.tmp.* 2>/dev/null | wc -l' | tr -d ' ')
           [ "${leftovers}" = "0" ]
-          echo "Assertion 5 passed: kernel EBUSY fallback updated host .env (HTTP 200) with 0 temp leftovers."
+          echo "Assertion 5 passed: kernel EBUSY fallback updated host .env (HTTP 200, 0600) with 0 temp leftovers."
 
       - name: Dump container logs and clean up
         if: always()
