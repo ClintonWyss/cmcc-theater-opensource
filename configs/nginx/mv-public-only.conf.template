@@ -210,6 +210,50 @@ server {
         return 302 ${FT_PUBLIC_MV_BASE}/_unaired_notice.mp4;
     }
 
+    # Isolated placeholder STRM route (/dl/ph/): prevents player Precache key collision
+    # when a future-episode placeholder turns into a real episode on /dl/auto/, /dl/gy/, or /dl/115/.
+    location ^~ /dl/ph/ {
+        limit_req zone=ft_dl_per_ip burst=120 nodelay;
+        limit_req_status 429;
+        limit_req_log_level warn;
+        limit_except GET HEAD { deny all; }
+        client_max_body_size 1k;
+        recursive_error_pages on;
+        error_page 404 405 418 502 503 504 = @unaired_fallback;
+        if ($ft_allow_probe_404) {
+            return 418;
+        }
+        resolver 127.0.0.11 valid=10s ipv6=off;
+        set $ft_md_upstream ft-multidrive-gateway:9012;
+        proxy_pass http://$ft_md_upstream;
+        proxy_http_version 1.1;
+        proxy_pass_request_body off;
+        proxy_pass_request_headers off;
+        proxy_set_header Host ft-multidrive-gateway;
+        proxy_set_header User-Agent $http_user_agent;
+        proxy_set_header X-FT-Auto-Fallback 1;
+        proxy_set_header Content-Length "";
+        proxy_set_header Connection close;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_intercept_errors on;
+        proxy_connect_timeout 2s;
+        proxy_read_timeout 10s;
+        proxy_send_timeout 5s;
+        proxy_hide_header Server;
+        proxy_hide_header X-Powered-By;
+        proxy_hide_header X-Accel-Redirect;
+        access_log /var/log/nginx/public-audit.log ft_public if=$ft_audit_log;
+        add_header Cache-Control "no-store" always;
+        add_header Referrer-Policy "no-referrer" always;
+
+        location ~* \.(srt|ass|ssa|vtt|sub|idx|sup|nfo|jpg|jpeg|png|webp)$ {
+            error_page 599 /__ft_never_exists__;
+            access_log /var/log/nginx/public-audit.log ft_public if=$ft_audit_log;
+            try_files /__ft_never_exists__ =404;
+        }
+    }
+
     # Main 302 direct playback path (CASX backend :9000 issues 302 -> CMCC 139 CDN)
     location ^~ /dl/ {
         limit_req zone=ft_dl_per_ip burst=120 nodelay;
@@ -350,6 +394,8 @@ server {
         proxy_hide_header Server;
         proxy_hide_header X-Powered-By;
         proxy_hide_header WWW-Authenticate;
+        proxy_hide_header Cache-Control;
+        add_header Cache-Control "no-store, no-cache, must-revalidate, max-age=0" always;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;

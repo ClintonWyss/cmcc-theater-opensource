@@ -28,6 +28,9 @@ def main() -> int:
         "ft_transit_gc",
         "ft_hash_dedup",
         "ft_strm_publish",
+        "ft_multidrive_gateway",
+        "ft_multidrive_ingest",
+        "ft_multidrive_chase",
     ]
     for sub, prefix in (("scripts/lib", "lib"), ("scripts/checks", "checks")):
         base = REPO_ROOT / sub

@@ -56,7 +56,8 @@
 - **官方 CDN 302 直链播放（零家庭宽带上行中转）**：媒体播放器（爆米花 / Infuse / VidHub / Emby 等）通过隔离的只读 WebDAV 目录浏览片库，点击播放时经 HTTP 302 跳转至移动云盘官方 CDN 直连拉流，不经家庭宽带上行中转。
 - **影片库更新同步与防误删自动保护**：由宿主机单点同步发布正式片库，自动校验文件格式、保留既有更新时间，并在检测到影片数量异常骤减时立即触发「自动暂停保护（防误删）」并保留上一次完整可播目录。
 - **公网最小暴露与自动封禁**：看片域名只放行播放路径，挂库域名只允许专用只读账号浏览，并自动识别封禁恶意扫描与密码爆破来源。
-- **多网盘补源与大文件稳定直传（可选扩展）**：默认仅面向移动云盘 (139) 运行；如用户在 OpenList 中主动挂载了 **115 网盘 (`/115`)** 或 **光鸭云盘 (`guangya`, `/guangya`)**，宿主机可选脚本（`scripts/ft_relay_pipeline.py`、`scripts/ft_offline_waterfall.py`）支持在缺集或冷门资源场景下经备用网盘分片中转回传至 139，并校验字节数与前段可播性、拦截受限占位短片（未挂载备用网盘时相关分支默认不启用，详见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)）。
+- **多网盘零中转 302 直连与补源（可选扩展）**：默认仅面向移动云盘 (139) 运行；如用户在 OpenList 中主动挂载了 **115 网盘 (`/115` / `/115open`)** 或 **光鸭云盘 (`guangya`, `/guangya`)**，可按需启用 `multi-drive-gateway`（`docker/docker-compose.multidrive.yml` + `scripts/ft_multidrive_gateway.py` / `ft_multidrive_ingest.py` / `ft_multidrive_chase.py`，实现零 NAS 流量中转的纯 302 直连追更、自动 139 容灾补源与回迁）以及 `multi-drive-relay` 夜间分片中转脚本（未挂载备用网盘时默认不启用，详见 [`docs/ADDONS.md`](docs/ADDONS.md) 与 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)）。
+- **防错片身份核验与占位隔离**：新建追更任务同时按 `tmdb_id` 与子目录 `pdir_fid` 做跨剧集/动漫名实核验，拦截多剧合集子目录张冠李戴；未播占位 STRM 隔离至 `/dl/ph/` 且 `/dav/` 禁用 HTTP 缓存，防止播放器命中旧缓存复播未播提示片。
 - **系统 53 项体检与无私钥加密备份**：服务器不保存外部通知密钥，体检结果与提醒只落盘到本地；备份脚本在内存中仅用 `age` 公钥加密配置和核心数据库，避免私钥或明文落盘。
 
 ### 原生网页控制中心 (`ft-web`)

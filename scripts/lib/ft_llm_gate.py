@@ -197,8 +197,9 @@ def heuristic_verify(target_title, share_note="", files=None, year=None, cat="�
         if not is_junk_filename(fn):
             vid_files.append((fn, sz))
 
+    noise = set("中英双语字幕简繁内封官中国粤双音蓝光原盘杜比视界高码流媒体正式最终重译精校电影版日影韩影收藏未删减完整导演剪辑加长修复帧享臻彩集话部季上下")
+    series_noise = noise | set("第全更新剧番完结合特别篇场动漫年正片花絮预告高清超普硬软压制源无水印纯净期终极")
     if cat == "电影" and vid_files:
-        noise = set("中英双语字幕简繁内封官中国粤双音蓝光原盘杜比视界高码流媒体正式最终重译精校电影版日影韩影收藏未删减完整导演剪辑加长修复帧享臻彩集话部季上下")
         t_clean_cn = t_cn - noise
         for fn, _sz in vid_files[:3]:
             stem = re.sub(r"\.[A-Za-z0-9]{2,5}$", "", fn)
@@ -220,6 +221,42 @@ def heuristic_verify(target_title, share_note="", files=None, year=None, cat="�
                         "canonical_dirname": canon_dir,
                         "needs_rename": False,
                         "reason": f"内部文件年份({ym[0]})早于目标年份({year})两年以上，疑似旧版/前作冒充",
+                    }
+    elif cat in ("电视剧", "动漫") and vid_files:
+        t_clean_cn = t_cn - series_noise
+        sample_stems = [re.sub(r"\.[A-Za-z0-9]{2,5}$", "", fn) for fn, _sz in vid_files[:5]]
+        variety_re = re.compile(r"(?:韩综|日综|美综|英综|台综|陆综|综艺)")
+        if not variety_re.search(str(target_title or "")):
+            for stem in sample_stems:
+                if variety_re.search(stem):
+                    return {
+                        "match": False,
+                        "source": "heuristic",
+                        "canonical_dirname": canon_dir,
+                        "needs_rename": False,
+                        "reason": f"内部文件名《{stem[:28]}》命中综艺特征，与{cat}目标《{target_title}》不符",
+                    }
+        if len(t_clean_cn) >= 2:
+            stem_cn_sets = [set(re.findall(r"[\u4e00-\u9fa5]", s)) - series_noise for s in sample_stems]
+            non_empty_sets = [cs for cs in stem_cn_sets if len(cs) >= 2]
+            if len(non_empty_sets) >= 2:
+                common_cn = set.intersection(*non_empty_sets)
+                if len(common_cn) >= 3 and not (common_cn & t_clean_cn):
+                    return {
+                        "match": False,
+                        "source": "heuristic",
+                        "canonical_dirname": canon_dir,
+                        "needs_rename": False,
+                        "reason": f"多集共有片名《{sample_stems[0][:28]}》与目标《{target_title}》中文零交集，疑似错剧",
+                    }
+            elif len(sample_stems) == 1 and len(stem_cn_sets[0]) >= 3 and not (stem_cn_sets[0] & t_clean_cn):
+                if not re.search(r"(?:S\d+E\d+|第\s*\d+\s*[集话])", sample_stems[0], re.I):
+                    return {
+                        "match": False,
+                        "source": "heuristic",
+                        "canonical_dirname": canon_dir,
+                        "needs_rename": False,
+                        "reason": f"单目录/文件《{sample_stems[0][:28]}》与目标《{target_title}》中文零交集，疑似错剧",
                     }
 
     needs_rename = False

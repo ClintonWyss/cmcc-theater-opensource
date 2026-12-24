@@ -29,6 +29,7 @@ To keep the baseline deployment simple, secure, and easy to maintain, CMCC Cloud
 
 | Addon ID | How to Enable | Core Impact When Disabled |
 | --- | --- | --- |
+| `multi-drive-gateway` | Run `python3 scripts/ft_multidrive_gateway.py init-token`, start `docker/docker-compose.multidrive.yml`, enable `multidrive_strm` in `ft_policy.json`, and configure 10-minute chase / 2-hour failover & promote cron | None; pure 139 core works standalone |
 | `multi-drive-relay` | Mount secondary drives in OpenList and configure `relay_pipeline` in `ft_policy.json` | None; 139 Tier 1 flow works standalone |
 | `tg-channel-listener` | Configure channels and host cron for `scripts/ft_tglistener.py` | None; chart sync and manual tasks still work |
 | `lucky-edge-proxy` | `docker compose -f docker/docker-compose.yml --env-file .env --profile edge up -d` | None; bring your own Nginx/Caddy/Traefik |

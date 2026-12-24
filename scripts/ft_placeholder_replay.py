@@ -185,6 +185,15 @@ def replay(items):
         tmpl_season = season_of(tmpl, os.path.basename(os.path.normpath(d)))
         all_eps, seasoned = _existing_strm_eps(d)
 
+        # Isolate future-episode placeholder URLs under /dl/ph/ so real arrivals
+        # on 139 (/dl/auto/) or optional secondary drives (/dl/gy/, /dl/115/) never
+        # collide with client Precache entries of the unaired notice clip.
+        base_txt = txt
+        for _src_pfx in ("/dl/auto/", "/dl/gy/", "/dl/115/"):
+            if _src_pfx in base_txt:
+                base_txt = base_txt.replace(_src_pfx, "/dl/ph/", 1)
+                break
+
         for ep in eps:
             fname = replace_ep_token(tmpl, ep_hint, int(ep))
             if not fname or fname == tmpl:
@@ -196,8 +205,8 @@ def replay(items):
                 skipped += 1
                 continue
             try:
-                content = replace_ep_token(txt, ep_hint, int(ep))
-                if not content or content == txt or not validate_strm_text(content)[0]:
+                content = replace_ep_token(base_txt, ep_hint, int(ep))
+                if not content or content == base_txt or not validate_strm_text(content)[0]:
                     log(f"placeholder replay FAIL [{os.path.basename(d)}] tmpl={tmpl} ep={ep} reason=replace_url_failed")
                     failed += 1
                     continue

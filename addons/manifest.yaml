@@ -1,10 +1,27 @@
 schema: cmcc-theater.addons.manifest.v1
-version: "1.2.2"
+version: "1.3.0"
 description: >-
   Optional addons outside the minimal 139 core stack. Each addon is opt-in and can be
   disabled or ignored without breaking core 302 playback, STRM publishing, or ft-web.
 
 addons:
+  - id: multi-drive-gateway
+    name: Multi-Drive Zero-Relay Pure-302 Gateway & Chase Engine
+    enabled_by_default: false
+    boundary: compose-file
+    compose_file: docker/docker-compose.multidrive.yml
+    description: >-
+      Optional read-only pure-302 direct playback sidecar (ft-multidrive-gateway) with
+      GuangYa / 115 zero-NAS-relay cloud ingest, 10-minute unlimited fast-lane series chase,
+      automatic 139 failover and promote-to-139, and /dl/ph/ placeholder URL isolation.
+    scripts:
+      - scripts/lib/ft_multidrive_catalog.py
+      - scripts/ft_multidrive_gateway.py
+      - scripts/ft_multidrive_ingest.py
+      - scripts/ft_multidrive_chase.py
+    policy_keys:
+      - multidrive_strm
+
   - id: multi-drive-relay
     name: Multi-Drive Nightly Relay & Transit GC
     enabled_by_default: false

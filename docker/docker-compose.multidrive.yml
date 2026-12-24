@@ -1,0 +1,71 @@
+# Optional Multi-Drive Pure-302 Gateway Sidecar (GuangYa / 115 zero-NAS-relay playback)
+# Usage:
+#   1. Initialize read-only OpenList token:
+#      python3 scripts/ft_multidrive_gateway.py init-token
+#   2. Start sidecar attached to the main compose network:
+#      docker compose -f docker/docker-compose.multidrive.yml --env-file .env up -d
+name: ft-multidrive-gateway
+
+services:
+  ft-multidrive-gateway:
+    image: python:3.11-slim
+    container_name: ft-multidrive-gateway
+    user: "${FT_UID:-1000}:${FT_GID:-1000}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 32
+    restart: unless-stopped
+    environment:
+      TZ: "${TZ:-Asia/Shanghai}"
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+      FT_OPENLIST_API: "${FT_OPENLIST_INTERNAL_URL:-http://openlist:5244}"
+    command:
+      - python3
+      - /opt/ft/scripts/ft_multidrive_gateway.py
+      - serve
+      - --listen
+      - 0.0.0.0
+      - --port
+      - "9012"
+      - --token-file
+      - /run/gw/openlist_token
+      - --guangya-mount
+      - "${FT_GUANGYA_MOUNT:-/guangya}"
+      - --p115-mount
+      - "${FT_P115_OPEN_MOUNT:-/115open}"
+      - --cache-ttl-sec
+      - "600"
+      - --p115-rpm
+      - "15"
+      - --p115-burst
+      - "5"
+      - --p115-breaker-sec
+      - "21600"
+      - --strm-pub-dir
+      - /strm_pub
+    volumes:
+      - ../scripts:/opt/ft/scripts:ro
+      - ../multidrive-gateway/runtime:/run/gw:ro
+      - ../strm:/strm_pub:ro
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=8m"]
+    networks: [ft-net]
+    healthcheck:
+      test: [CMD, python3, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9012/healthz',timeout=3).read(256)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: 2m
+        max-file: "2"
+
+networks:
+  ft-net:
+    external: true
+    name: "${FT_COMPOSE_NETWORK:-docker_ft-net}"

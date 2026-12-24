@@ -2,6 +2,23 @@
 
 All notable changes to CMCC Cloud Theater are documented in this file.
 
+## [1.3.0] - 2026-12-24
+
+### Added
+- **Optional Multi-Drive Zero-Relay Pure-302 Gateway & Chase Engine (`multi-drive-gateway` addon)**:
+  - Added `scripts/lib/ft_multidrive_catalog.py`, `scripts/ft_multidrive_gateway.py`, `scripts/ft_multidrive_ingest.py`, `scripts/ft_multidrive_chase.py`, and hardened read-only sidecar `docker/docker-compose.multidrive.yml` (parameterized via `lib/ft_env.py`, opt-in via `multidrive_strm` in `ft_policy.json`).
+  - Supports zero-NAS-relay cloud ingest for secondary drives (GuangYa / 115), 10-minute unlimited fast-lane series chasing with soft deadline budgets (`time_budget_sec=340s`, 55s stop margin, incremental backoff persistence, per-run 115 dead-cookie fast-skip), automatic 139 failover, promote-to-139, and `/dl/auto/` cached-STRM fallback.
+- **Fault-Injection & Security Regression Suites**: Added `tests/test_v130_fault_injection.py`, `tests/test_p2_auth_docker.py`, `tests/test_p2_locks_scheduler.py`, `tests/test_w8_4_security_p2.py`, and `tests/test_v130_multidrive_and_guards.py`.
+
+### Fixed & Hardened
+- **Tier-1 Dedup & Multi-Show Subfolder Identity Gate (`scripts/ft_relay_pipeline.py`, `scripts/lib/ft_llm_gate.py`)**:
+  - `create_casx_tier1_task` now deduplicates against legacy savepaths using the `tmdb_id` field (not only `{tmdb-xxx}` in folder name), preserves `resolved_pdir_fid` (`pdir_fid`) during identity verification preview instead of stripping `?fid=` to share root, and evaluates top-3 ranked candidates in order.
+  - Extended `heuristic_verify` deterministic wrong-title and variety-show mismatch guards from movies to TV series and anime using cross-episode common-character intersection so legitimate distinct episode titles are preserved while unrelated shows/variety packages are blocked fail-closed.
+- **Placeholder `/dl/ph/` URL Isolation & Zero-Cache STRM Delivery (`scripts/ft_placeholder_replay.py`, `configs/nginx/mv-public-only.conf.template`)**:
+  - Isolated future-episode placeholder URLs under `/dl/ph/` (with gateway fallback to published real arrivals) and added `Cache-Control: no-store, no-cache, must-revalidate, max-age=0` on `/dav/` WebDAV responses so players never serve stale cached unaired clips after a real episode lands.
+- **Security, Locks & Scheduler Hardening (P2-4 / P2-5 / W3-1)**:
+  - Hardened trusted-proxy `X-Forwarded-For` parsing, Docker secret hygiene, SSRF redirect validation, atomic `.env` lock handling, relay URL/path sanitization, shared `_fill/locks` with `O_NOFOLLOW`, `ft_scheduler_guard` in `ft_job.py`, and global `writer.lock` enforcement on write paths.
+
 ## [1.2.2] - 2026-12-19
 
 ### Added

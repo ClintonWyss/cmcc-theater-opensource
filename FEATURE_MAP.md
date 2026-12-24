@@ -66,4 +66,5 @@ Request body schemas: `POST /api/auth/login` `{username, password}`; `POST /api/
   - `scripts/ft_nas_alert.py`: Alert triage & L3 auto-heal breaker
   - `scripts/ft_hash_dedup.py` + `scripts/lib/ft_hash_dedup.py`: 3-layer SHA-256 full-tree dedup and cloud staging TTL GC (`hash_dedup` policy block)
   - `scripts/ft_worker.py` + `scripts/ft_scheduler_guard.py`: Optional `ft-worker` container scheduler (`--profile worker`) and `FT_SCHEDULER_OWNER` single-owner guard
-  - `configs/nginx/render-nginx.sh`: Pure-Python `.env` parameterized read-only WebDAV/302 Nginx template renderer
+  - `scripts/ft_multidrive_gateway.py` + `scripts/ft_multidrive_ingest.py` + `scripts/ft_multidrive_chase.py` + `scripts/lib/ft_multidrive_catalog.py`: Optional multi-drive zero-NAS-relay pure-302 gateway, 10-minute unlimited fast-lane series chase, failover acquire, and promote-to-139 (`docker/docker-compose.multidrive.yml`)
+  - `configs/nginx/render-nginx.sh`: Pure-Python `.env` parameterized read-only WebDAV/302 Nginx template renderer (includes `/dl/ph/` placeholder isolation and `Cache-Control: no-store` on `/dav/`)

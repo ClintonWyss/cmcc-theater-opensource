@@ -1047,6 +1047,7 @@ def create_casx_tier1_task(
     and optionally trigger immediate run."""
     from lib.ft_clients import CasxClient, created_task_id, normalize_139_share_url
     from lib.ft_common import CircuitBreaker139
+    from lib.ft_env import cloud_root as _env_cloud_root
     from lib.ft_guards import api139_budget_level
     from lib.ft_preview_cache import cached_preview_batch
 
@@ -1056,19 +1057,33 @@ def create_casx_tier1_task(
         return {"ok": False, "reason": "139_api_budget_throttled"}
 
     client = CasxClient()
-    cat_zh = "电影" if media_type == "movie" else "电视剧"
+    cat_zh = "电影" if media_type == "movie" else ("动漫" if media_type == "anime" else "电视剧")
+    series_cats = ("/电视剧/", "/动漫/")
     safe_t = _safe_filename(title)
     yr_part = f" ({year})" if year else ""
     tmdb_part = f" {{tmdb-{tmdb_id}}}" if tmdb_id else ""
     folder_name = f"{safe_t}{yr_part}{tmdb_part}"
-    savepath = f"/家庭影院/{cat_zh}/{folder_name}"
+    savepath = f"{_env_cloud_root().rstrip('/')}/{cat_zh}/{folder_name}"
 
-    # Dedup against existing CASX tasks (same savepath or tmdb_id)
+    # Dedup against existing CASX tasks (same savepath, folder name, or tmdb_id column/tag)
     sc_t, existing_tasks = client.request("GET", "/tasks", timeout=15)
     if sc_t == 200 and isinstance(existing_tasks, list):
         for et in existing_tasks:
             esp = str(et.get("savepath") or "").rstrip("/")
-            if esp == savepath or (tmdb_id and f"{{tmdb-{tmdb_id}}}" in esp and f"/{cat_zh}/" in esp):
+            et_tmdb = et.get("tmdb_id")
+            tmdb_eq = bool(tmdb_id and et_tmdb is not None and str(et_tmdb).strip() == str(tmdb_id).strip())
+            if media_type == "movie":
+                same = (
+                    esp == savepath
+                    or (tmdb_id and (f"{{tmdb-{tmdb_id}}}" in esp or tmdb_eq) and "/电影/" in esp)
+                )
+            else:
+                same = (
+                    esp == savepath
+                    or (esp.rsplit("/", 1)[-1] == folder_name and any(sc in esp for sc in series_cats))
+                    or (tmdb_id and (f"{{tmdb-{tmdb_id}}}" in esp or tmdb_eq) and any(sc in esp for sc in series_cats))
+                )
+            if same:
                 return {
                     "ok": True,
                     "status": "ALREADY_IN_CASX",
@@ -1098,8 +1113,7 @@ def create_casx_tier1_task(
     st_pb, pb_resp = cached_preview_batch(client, [u for u, _ in norm_cands[:8]], ttl=2700, timeout=120)
     pb_items = (pb_resp.get("items") or []) if (st_pb == 200 and isinstance(pb_resp, dict)) else []
 
-    best = None
-    best_score = -1.0
+    ranked_cands: list[tuple[float, dict]] = []
     for it in pb_items:
         if not isinstance(it, dict) or not it.get("ok"):
             continue
@@ -1131,31 +1145,54 @@ def create_casx_tier1_task(
             sc_val = min(max_gb, 35.0) + q_bonus
         else:
             sc_val = max(vids, eps) * 100.0 + min(tot_gb, 250.0) + q_bonus
-        if sc_val > best_score:
-            best_score = sc_val
-            best = {"url": task_url, "videos": vids, "episodes": eps, "total_gb": round(tot_gb, 2), "note": note[:80]}
+        ranked_cands.append((
+            sc_val,
+            {
+                "url": task_url,
+                "base_url": u.split("?")[0],
+                "rfid": (rfid if rfid and rfid not in ("0", "root") else None),
+                "videos": vids,
+                "episodes": eps,
+                "total_gb": round(tot_gb, 2),
+                "note": note[:80],
+            },
+        ))
 
-    if not best:
+    if not ranked_cands:
         return {"ok": False, "reason": "no_live_valid_139_share"}
+    ranked_cands.sort(key=lambda pair: pair[0], reverse=True)
 
-    # Fail-closed identity verification gate (prevents 2-char titles matching unrelated shares)
+    # Fail-closed identity verification gate: inspect ACTUAL target subfolder (pdir_fid)
+    # rather than stripping ?fid= to share root, and try top-3 ranked candidates in order.
+    best = None
+    last_gate_reason = "no_candidate_passed_identity_gate"
     try:
         from lib.ft_llm_gate import verify_candidate as _verify_cand
         from lib.ft_preview_cache import cached_preview as _cprev
-        _st_pv, _pv_d = _cprev(client, best["url"].split("?")[0], timeout=20)
-        _top_names = [str(x.get("name") or "") for x in ((_pv_d or {}).get("items") or [])[:6]] if (_st_pv == 200 and isinstance(_pv_d, dict)) else []
-        _vg = _verify_cand(
-            folder_name,
-            share_url=best["url"],
-            share_note=best.get("note") or "",
-            files=_top_names,
-            cat=cat_zh,
-            use_llm=True,
-        )
-        if not isinstance(_vg, dict) or _vg.get("match") is not True:
-            return {"ok": False, "reason": f"identity_gate_rejected:{(_vg or {}).get('reason')}"}
+        for _sc_val, cand_best in ranked_cands[:3]:
+            _pv_fid = cand_best.get("rfid") or None
+            _st_pv, _pv_d = _cprev(client, cand_best["base_url"], pdir_fid=_pv_fid, timeout=20)
+            _top_names = [
+                str(x.get("name") or "")
+                for x in ((_pv_d or {}).get("items") or [])[:6]
+            ] if (_st_pv == 200 and isinstance(_pv_d, dict)) else []
+            _vg = _verify_cand(
+                folder_name,
+                share_url=cand_best["url"],
+                share_note=cand_best.get("note") or "",
+                files=_top_names,
+                cat=cat_zh,
+                use_llm=True,
+            )
+            if isinstance(_vg, dict) and _vg.get("match") is True:
+                best = cand_best
+                break
+            last_gate_reason = f"identity_gate_rejected:{(_vg or {}).get('reason')}"
     except Exception as _vexc:
         return {"ok": False, "reason": f"identity_gate_error:{type(_vexc).__name__}"}
+
+    if not best:
+        return {"ok": False, "reason": last_gate_reason}
 
     if dry_run:
         return {"ok": True, "status": "DRY_RUN_TIER1", "savepath": savepath, "selected": best, "is_ongoing": is_ongoing}
