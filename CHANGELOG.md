@@ -2,6 +2,22 @@
 
 All notable changes to CMCC Cloud Theater are documented in this file.
 
+## [1.4.0] - 2026-12-24
+
+### Added
+- **Interactive First-Run Setup Wizard (`scripts/ft_setup_wizard.py`, `tests/test_setup_wizard.py`)**:
+  - Zero-dependency Python 3.9+ CLI wizard covering all 72 `.env.example` keys with `--lang zh|en`, `--non-interactive --mode demo|core|full`, `--dry-run` redacted preview, strong random password/session secret generation, atomic `0600` `.env` writes with automatic timestamped backups, optional `ft_policy.json` bootstrap, and `--check [--json]` pre-flight validator (missing keys, placeholders, `0600` permissions, port conflicts, scheduler conflicts).
+- **Bilingual Documentation & Top-15 Troubleshooting FAQ (`README.md`, `README_EN.md`, `docs/FAQ_TROUBLESHOOTING.md`, `tests/test_docs_v14_links.py`)**:
+  - Added full English `README_EN.md`, Mermaid `flowchart LR` architecture diagram and 5-minute path selector in `README.md`, 15 grouped real-world troubleshooting recipes in `docs/FAQ_TROUBLESHOOTING.md`, and automated broken-link/privacy/Mermaid lint tests.
+- **Full-Flow Offline Web Control Center E2E Suite (`tests/test_web_e2e_v14.py`)**:
+  - Added 28 offline E2E smoke tests exercising Demo mode, isolated Live sandbox auth login/logout, security headers, trusted-proxy XFF boundaries, path-traversal fail-closed rejection, 53-check health matrix payloads, and secret-redaction guarantees.
+- **Multi-Arch Docker Build CI & Compose Parity Tests (`.github/workflows/ci.yml`, `tests/test_docker_multiarch_ci.py`)**:
+  - Added `docker-multiarch-build` CI matrix (`linux/amd64,linux/arm64` via QEMU + Buildx, no-push verification) for `ft-web` and `ft-worker`, `--env-file .env.example` Compose validation in CI, and 19 static/contract tests.
+
+### Fixed & Hardened
+- **`docker/docker-compose.playback-pilot.yml`**: Passed `FT_PLAYBACK_PILOT_PORT` into container environment so custom-port healthchecks probe the actual listening port instead of staying hardcoded to `9011`.
+- **`docker/web/Dockerfile`**: Replaced `COPY package-lock.json*` + `npm ci || npm install` fallback with deterministic `COPY web/frontend/package-lock.json` and strict `npm ci`.
+
 ## [1.3.0] - 2026-12-24
 
 ### Added
