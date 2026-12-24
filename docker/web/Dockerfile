@@ -39,7 +39,9 @@ RUN pip install --no-cache-dir -r /app/web/backend/requirements.txt
 
 COPY .env.example /app/.env.example
 COPY scripts/ /app/scripts/
-COPY configs/ /app/configs/
+# Explicit whitelist only: never COPY the whole configs/ tree (host-local secrets must not be baked in).
+COPY configs/nginx/render-nginx.sh /app/configs/nginx/render-nginx.sh
+COPY configs/nginx/mv-public-only.conf.template /app/configs/nginx/mv-public-only.conf.template
 COPY web/__init__.py /app/web/__init__.py
 COPY web/backend/ /app/web/backend/
 COPY --from=frontend-builder /build/web/dist/ /app/web/dist/

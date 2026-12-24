@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import secrets
@@ -98,15 +99,67 @@ def reset_login_rate_limiter() -> None:
         _LOCKED_UNTIL.clear()
 
 
+def _trusted_proxy_networks() -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+    """Parse FT_TRUSTED_PROXY_IP as comma-separated IPs/CIDRs; ignore invalid entries."""
+    raw = os.environ.get("FT_TRUSTED_PROXY_IP", "").strip()
+    if not raw:
+        return []
+    networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+    for item in raw.split(","):
+        token = item.strip()
+        if not token:
+            continue
+        try:
+            networks.append(ipaddress.ip_network(token, strict=False))
+        except ValueError:
+            continue
+    return networks
+
+
+def _parse_ip(raw: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    token = raw.strip()
+    if not token:
+        return None
+    try:
+        return ipaddress.ip_address(token)
+    except ValueError:
+        return None
+
+
+def _ip_matches_networks(
+    addr: ipaddress.IPv4Address | ipaddress.IPv6Address,
+    networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network],
+) -> bool:
+    return any(addr.version == net.version and addr in net for net in networks)
+
+
 def extract_client_ip(request: Request) -> str:
+    """Resolve the rate-limit key from the right-most untrusted XFF hop.
+
+    Only peers matching a configured trusted proxy IP/CIDR may supply
+    X-Forwarded-For. Proxy chains are traversed right-to-left, skipping trusted
+    proxy hops, so attacker-controlled left-most hops cannot rotate the bucket.
+    Malformed/empty/all-trusted XFF safely falls back to the direct peer IP.
+    """
     peer = (request.client.host if request.client else "") or "unknown"
-    trusted = os.environ.get("FT_TRUSTED_PROXY_IP", "").strip()
-    if trusted and peer == trusted:
-        xff = request.headers.get("x-forwarded-for", "").strip()
-        if xff:
-            first = xff.split(",", 1)[0].strip()
-            if first:
-                return first
+    trusted_networks = _trusted_proxy_networks()
+    peer_ip = _parse_ip(peer)
+    if not trusted_networks or peer_ip is None or not _ip_matches_networks(peer_ip, trusted_networks):
+        return peer
+
+    xff = request.headers.get("x-forwarded-for", "").strip()
+    if not xff:
+        return peer
+    for raw_hop in reversed(xff.split(",")):
+        hop = raw_hop.strip()
+        if not hop:
+            return peer
+        hop_ip = _parse_ip(hop)
+        if hop_ip is None:
+            return peer
+        if _ip_matches_networks(hop_ip, trusted_networks):
+            continue
+        return str(hop_ip)
     return peer
 
 

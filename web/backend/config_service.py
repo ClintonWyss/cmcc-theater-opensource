@@ -429,10 +429,20 @@ def validate_config_value(key: str, value: str) -> None:
 
     if key == "FT_TRUSTED_PROXY_IP":
         if trimmed:
-            try:
-                ipaddress.ip_network(trimmed, strict=False)
-            except ValueError as exc:
-                raise ValueError("配置项 FT_TRUSTED_PROXY_IP 必须是合法 IP 或 CIDR 网段") from exc
+            valid_items = 0
+            for item in trimmed.split(","):
+                token = item.strip()
+                if not token:
+                    continue
+                try:
+                    ipaddress.ip_network(token, strict=False)
+                except ValueError as exc:
+                    raise ValueError(
+                        "配置项 FT_TRUSTED_PROXY_IP 必须是合法 IP 或 CIDR 网段（多个用英文逗号分隔）"
+                    ) from exc
+                valid_items += 1
+            if valid_items == 0:
+                raise ValueError("配置项 FT_TRUSTED_PROXY_IP 必须是合法 IP 或 CIDR 网段（多个用英文逗号分隔）")
         return
 
     if key in _IP_ONLY_KEYS:

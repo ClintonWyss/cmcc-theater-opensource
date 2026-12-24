@@ -1717,9 +1717,12 @@ class TestV130WebFailClosedBoundaries(unittest.TestCase):
             return StarletteRequest(scope)
 
         with mock.patch.dict(os.environ, {"FT_TRUSTED_PROXY_IP": "10.0.0.2"}, clear=False):
-            self.assertEqual(auth.extract_client_ip(make_request("10.0.0.2", "1.2.3.4, 5.6.7.8")), "1.2.3.4")
+            # Right-to-left parsing: take the right-most non-trusted hop (never the forged left-most hop).
+            self.assertEqual(auth.extract_client_ip(make_request("10.0.0.2", "1.2.3.4, 5.6.7.8")), "5.6.7.8")
+            self.assertEqual(auth.extract_client_ip(make_request("10.0.0.2", "1.2.3.4, 10.0.0.2")), "1.2.3.4")
             self.assertEqual(auth.extract_client_ip(make_request("10.0.0.3", "1.2.3.4")), "10.0.0.3")
             self.assertEqual(auth.extract_client_ip(make_request("10.0.0.2", "")), "10.0.0.2")
+            self.assertEqual(auth.extract_client_ip(make_request("10.0.0.2", "not-an-ip")), "10.0.0.2")
             self.assertEqual(auth.extract_client_ip(make_request(None)), "unknown")
         with mock.patch.dict(os.environ, {"FT_TRUSTED_PROXY_IP": ""}, clear=False):
             self.assertEqual(auth.extract_client_ip(make_request("10.0.0.2", "1.2.3.4")), "10.0.0.2")

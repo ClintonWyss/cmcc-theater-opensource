@@ -21,7 +21,9 @@ RUN apt-get update \
 
 COPY .env.example /app/.env.example
 COPY scripts/ /app/scripts/
-COPY configs/ /app/configs/
+# Explicit whitelist only: never COPY the whole configs/ tree (host-local secrets must not be baked in).
+COPY configs/policy/ft_policy.example.json /app/configs/policy/ft_policy.example.json
+COPY configs/llm.env.example /app/configs/llm.env.example
 
 RUN groupadd -g 1000 theater \
     && useradd -u 1000 -g 1000 -m -s /bin/sh theater \
