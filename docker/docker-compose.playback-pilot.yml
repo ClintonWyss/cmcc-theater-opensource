@@ -28,6 +28,9 @@ services:
       FT_MV_DOMAIN: ${FT_MV_DOMAIN:-mv.example.com}
       FT_PUBLIC_PORT: ${FT_PUBLIC_PORT:-8443}
       FT_PUBLIC_SCHEME: ${FT_PUBLIC_SCHEME:-https}
+      # Expose the resolved port inside the container so the healthcheck probes
+      # the same port the command listens on (custom FT_PLAYBACK_PILOT_PORT safe).
+      FT_PLAYBACK_PILOT_PORT: "${FT_PLAYBACK_PILOT_PORT:-9011}"
     command:
       - python3
       - /opt/ft/scripts/ft_playback_pilot.py
