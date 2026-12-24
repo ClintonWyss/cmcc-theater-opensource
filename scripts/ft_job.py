@@ -12,6 +12,7 @@
 import argparse
 import collections
 import fcntl
+import json
 import os
 import random
 import signal
@@ -126,7 +127,20 @@ def _tee_stderr(pipe, ring):
             pass
 
 
-def main():
+def _scheduler_guard_host() -> tuple[bool, str, str]:
+    """Return (allowed, reason, configured_owner) for host cron execution."""
+    try:
+        import ft_scheduler_guard
+    except ImportError:
+        scripts_dir = os.path.dirname(os.path.abspath(__file__))
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        import ft_scheduler_guard
+    allowed, reason = ft_scheduler_guard.is_owner_allowed("host")
+    return allowed, reason, ft_scheduler_guard.configured_owner()
+
+
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--name", required=True)
     ap.add_argument("--every", type=int, required=True, help="预期周期（分钟）")
@@ -135,7 +149,7 @@ def main():
     ap.add_argument("--finding-rc", default="")
     ap.add_argument("--timeout", type=int, default=0)
     ap.add_argument("cmd", nargs=argparse.REMAINDER)
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
     cmd = a.cmd[1:] if a.cmd and a.cmd[0] == "--" else a.cmd
     if not cmd:
         ap.error("missing command after --")
@@ -143,6 +157,20 @@ def main():
     finding_rc = {int(x) for x in a.finding_rc.split(",") if x.strip()}
     cmd_s = " ".join(cmd)[:300]
     t0 = time.time()
+
+    allowed, reason, owner = _scheduler_guard_host()
+    if not allowed:
+        payload = {
+            "event": "scheduler_yielded",
+            "job": a.name,
+            "caller": "host",
+            "configured_owner": owner,
+            "reason": reason,
+            "ts": round(time.time(), 3),
+        }
+        print(json.dumps(payload, ensure_ascii=False), flush=True)
+        record(a.name, a.every, cmd_s, t0, 0, "scheduler_yielded")
+        return 0
 
     lock_f = None
     if a.lock:

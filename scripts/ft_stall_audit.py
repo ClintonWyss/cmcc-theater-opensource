@@ -51,6 +51,7 @@ from lib.ft_stall_official import (  # noqa: E402
     lookup_official,
     update_lag_official,
 )
+from lib.ft_safety import SharedLockBusy, acquire_shared_lock  # noqa: E402
 
 BAD = re.compile(r"(有声|广播剧|动态漫画|漫画|小说|电子书|综艺|短剧|预告|花絮|解说|reaction|盘点|单口|团综)")
 RES = {"480", "576", "720", "1080", "2160", "2026", "2025", "2024", "2023", "2022"}
@@ -598,15 +599,13 @@ def main(argv=None):
     auto_on = (bool(args.auto_remediate) or os.environ.get("FT_JOB_NAME") == "stall_audit") and not bool(args.no_auto_remediate)
     if auto_on and confirmed_gaps:
         try:
-            import fcntl
-            _lf = open("/tmp/ft_stall_remediate.lock", "a+")
+            lock_cm = acquire_shared_lock("ft_stall_remediate.lock", timeout=0)
             try:
-                fcntl.flock(_lf.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
+                lock_cm.__enter__()
+            except (SharedLockBusy, OSError):
                 log("auto_remediate_skipped=lock_busy")
-                _lf.close()
-                _lf = None
-            if _lf is not None:
+                lock_cm = None
+            if lock_cm is not None:
                 try:
                     from ft_stall_remediate import remediate_audit
                     rem = remediate_audit(OUT, execute=True, max_gaps=max(1, int(args.remediate_max or 2)), official_path=off_path)
@@ -621,10 +620,9 @@ def main(argv=None):
                         pass
                 finally:
                     try:
-                        fcntl.flock(_lf.fileno(), fcntl.LOCK_UN)
+                        lock_cm.__exit__(None, None, None)
                     except OSError:
                         pass
-                    _lf.close()
         except Exception as exc:
             log("auto_remediate_error=%s" % type(exc).__name__)
     if not args.quiet:

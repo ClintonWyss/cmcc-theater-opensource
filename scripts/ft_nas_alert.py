@@ -23,7 +23,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib.ft_common import PROJ, atomic_write_json
-from lib.ft_safety import load_policy
+from lib.ft_safety import load_policy, shared_lock_busy, shared_lock_path
 
 STATE = os.path.join(PROJ, "_fill", "nas_alert_state.json")
 LOG = os.path.join(PROJ, "_fill", "nas_alert.log")
@@ -460,18 +460,11 @@ def run_auto_healers(warns, budget_seconds=AUTO_HEAL_BUDGET_SECONDS, breaker_tri
 
 
 def _pipeline_busy():
-    for lk in ("/tmp/ft_morning_pipeline.lock", "/tmp/dup2_clean.lock"):
-        if not os.path.exists(lk):
-            continue
+    for lk in (shared_lock_path("ft_morning_pipeline.lock", create=False),
+               shared_lock_path("dup2_clean.lock", create=False)):
         try:
-            fd = os.open(lk, os.O_RDWR)
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                fcntl.flock(fd, fcntl.LOCK_UN)
-            except BlockingIOError:
+            if shared_lock_busy(lk):
                 return lk
-            finally:
-                os.close(fd)
         except OSError:
             pass
     return None

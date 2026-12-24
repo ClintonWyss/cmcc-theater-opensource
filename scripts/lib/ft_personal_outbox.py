@@ -58,7 +58,7 @@ def durable_json(path, obj, mode=0o600, *, expected_queue=None):
 @contextlib.contextmanager
 def _lock(path, timeout):
     _mkdir(os.path.dirname(os.path.abspath(path)))
-    fd=os.open(path, os.O_CREAT|os.O_RDWR, 0o600)
+    fd=os.open(path, os.O_CREAT|os.O_RDWR|getattr(os,'O_NOFOLLOW',0), 0o600)
     deadline=time.monotonic()+max(0,float(timeout))
     try:
         while True:
@@ -74,7 +74,7 @@ def _paths(root,lock_path):
     fill=os.path.join(os.path.realpath(root),'_fill')
     spool=os.path.join(fill,'personal_feishu_pending')
     return (os.path.join(fill,'personal_feishu_outbox.json'),spool,
-            lock_path or '/tmp/ft_outbox.lock')
+            lock_path or os.path.join(fill,'locks','ft_outbox.lock'))
 
 def initialize_queue(root, *, confirm_new=False, lock_path=None, timeout=2):
     """Operator-only provisioning of a NEW instance. Never called by enqueue/retry.

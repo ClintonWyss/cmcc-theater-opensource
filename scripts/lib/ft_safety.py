@@ -4,12 +4,14 @@ Media probes are bounded; deletion verification streams full objects without sto
 No player URL is changed by these checks.
 """
 import contextlib
+import errno
 import fcntl
 import functools
 import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import threading
 import time
@@ -19,6 +21,137 @@ import urllib.request
 
 PROJECT = os.environ.get("FT_PROJECT_ROOT") or os.environ.get("FT_BASE_DIR") or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _WRITER_LOCAL = threading.local()
+
+
+class WriterLockBusy(TimeoutError):
+    """The global _fill/writer.lock is held by another writer."""
+
+
+class SharedLockBusy(TimeoutError):
+    """A shared _fill/locks/*.lock file is held by another process."""
+
+
+def _fill_dir():
+    """Resolve the shared _fill mount visible to host cron and ft-worker."""
+    raw = os.environ.get("FT_FILL_DIR") or os.environ.get("FT_STATE_DIR")
+    if raw:
+        return raw
+    root = os.environ.get("FT_PROJECT_ROOT") or os.environ.get("FT_BASE_DIR") or PROJECT
+    return os.path.join(root, "_fill")
+
+
+def _validate_lock_name(lock_name):
+    name = str(lock_name or "")
+    if (not name or "/" in name or "\\" in name or "\x00" in name
+            or name in (".", "..") or name.startswith(".")):
+        raise ValueError("invalid_shared_lock_name")
+    return name
+
+
+def shared_locks_dir(create=True):
+    """Return <FT_FILL_DIR>/locks, creating it as a non-symlink 0700 directory."""
+    directory = os.path.join(_fill_dir(), "locks")
+    if create:
+        os.makedirs(directory, mode=0o700, exist_ok=True)
+        try:
+            st = os.lstat(directory)
+        except OSError as exc:
+            raise PermissionError("shared_locks_dir_unavailable") from exc
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+            raise PermissionError("shared_locks_dir_not_regular_directory")
+        flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+        dfd = os.open(directory, flags)
+        try:
+            if stat.S_IMODE(os.fstat(dfd).st_mode) != 0o700:
+                os.fchmod(dfd, 0o700)
+        finally:
+            os.close(dfd)
+    return directory
+
+
+def shared_lock_path(lock_name, create=True):
+    """Return the cross-container lock path under _fill/locks/ (0700 dir)."""
+    name = _validate_lock_name(lock_name)
+    return os.path.join(shared_locks_dir(create=create), name)
+
+
+@contextlib.contextmanager
+def acquire_lock_file(path, blocking=False, timeout=0.0):
+    """Open a lock file with O_NOFOLLOW (0600) and hold an exclusive flock."""
+    target = os.fspath(path)
+    parent = os.path.dirname(os.path.abspath(target))
+    if parent:
+        os.makedirs(parent, mode=0o700, exist_ok=True)
+        pst = os.lstat(parent)
+        if stat.S_ISLNK(pst.st_mode) or not stat.S_ISDIR(pst.st_mode):
+            raise PermissionError("shared_lock_parent_not_regular_directory")
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(target, flags, 0o600)
+    except OSError as exc:
+        if getattr(exc, "errno", None) == errno.ELOOP:
+            raise PermissionError("shared_lock_symlink_rejected") from exc
+        raise
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise PermissionError("shared_lock_not_regular_file")
+        try:
+            if stat.S_IMODE(st.st_mode) != 0o600:
+                os.fchmod(fd, 0o600)
+        except OSError:
+            pass
+        if blocking:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        else:
+            deadline = time.monotonic() + max(0.0, float(timeout or 0.0))
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise SharedLockBusy("shared_lock_busy:" + os.path.basename(target)) from None
+                    time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
+        try:
+            yield fd
+        finally:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+    finally:
+        os.close(fd)
+
+
+@contextlib.contextmanager
+def acquire_shared_lock(lock_name, blocking=False, timeout=0.0):
+    """Acquire an exclusive lock named under the shared _fill/locks/ directory."""
+    path = shared_lock_path(lock_name)
+    with acquire_lock_file(path, blocking=blocking, timeout=timeout) as fd:
+        yield fd
+
+
+def shared_lock_busy(lock_path):
+    """Read-only probe: True when another process holds flock on lock_path."""
+    if not lock_path:
+        return False
+    target = os.fspath(lock_path)
+    if not os.path.exists(target):
+        return False
+    try:
+        fd = os.open(target, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except OSError:
+        return False
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            return False
+        except BlockingIOError:
+            return True
+    finally:
+        os.close(fd)
 KNOWN_RESTRICTED_HASHES = {
     # 139 云盘视频类合规屏蔽短片 warning/hw-warning.mp4 (266,983 bytes)
     "b4c0a485aad6e158370dcab7e0bfb1bda35499b92f290da65bdf626dc26587e1",
@@ -28,26 +161,19 @@ KNOWN_RESTRICTED_HASHES = {
 NOTICE_NAME = "/_unaired_notice.mp4"
 
 
-def morning_pipeline_busy(lock_path="/tmp/ft_morning_pipeline.lock"):
+def morning_pipeline_busy(lock_path=None):
     """Return True if ft_morning_pipeline.py currently holds its lock in another process.
 
     Child steps launched by ft_morning_pipeline.py inherit FT_PIPELINE_ACTIVE=1 and
-    are never blocked by this check.
+    are never blocked by this check. The default lock lives under _fill/locks/
+    so host cron and the ft-worker container observe the same holder.
     """
     if os.environ.get("FT_PIPELINE_ACTIVE") == "1":
         return False
-    if not lock_path or not os.path.exists(lock_path):
-        return False
+    if lock_path is None:
+        lock_path = shared_lock_path("ft_morning_pipeline.lock", create=False)
     try:
-        fd = os.open(lock_path, os.O_RDWR)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            fcntl.flock(fd, fcntl.LOCK_UN)
-            return False
-        except BlockingIOError:
-            return True
-        finally:
-            os.close(fd)
+        return shared_lock_busy(lock_path)
     except OSError:
         return False
 
@@ -169,7 +295,7 @@ def mutation_lock(timeout=90):
                 break
             except BlockingIOError:
                 if time.monotonic() >= deadline:
-                    raise TimeoutError("家庭影院写入阶段繁忙，稍后重试")
+                    raise WriterLockBusy("家庭影院写入阶段繁忙，稍后重试")
                 time.sleep(0.2)
         previous = os.environ.get("FT_WRITER_OWNER")
         previous_local = getattr(_WRITER_LOCAL, "owner_pid", None)

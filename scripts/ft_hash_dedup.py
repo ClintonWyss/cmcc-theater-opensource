@@ -29,6 +29,14 @@ from lib.ft_hash_dedup import (  # noqa: E402
     plan_cloud_staging_gc,
     plan_hash_dedup,
 )
+from lib.ft_safety import (  # noqa: E402
+    SharedLockBusy,
+    WriterLockBusy,
+    acquire_lock_file,
+    mutation_lock,
+    shared_lock_busy,
+    shared_lock_path,
+)
 
 PROJ = Path(os.environ.get("FT_BASE_DIR") or SCRIPTS_DIR.parent)
 STATE_DIR = Path(os.environ.get("FT_STATE_DIR") or (PROJ / "_fill"))
@@ -37,8 +45,8 @@ LEDGER_PATH = STATE_DIR / "relay_ledger.json"
 CASX_DB_PATH = PROJ / "data" / "app.db"
 REPORT_PATH = STATE_DIR / "hash_dedup_report.json"
 CONFLICTS_PATH = STATE_DIR / "hash_dedup_conflicts.json"
-LOCK_PATH = Path("/tmp/ft_hash_dedup.lock")
-PIPELINE_LOCK_PATH = Path("/tmp/ft_relay_pipeline.lock")
+LOCK_PATH = Path(shared_lock_path("ft_hash_dedup.lock", create=False))
+PIPELINE_LOCK_PATH = Path(shared_lock_path("ft_relay_pipeline.lock", create=False))
 
 
 def _default_cloud_root() -> str:
@@ -105,17 +113,10 @@ def _active_casx_savepaths(db_path: Path = CASX_DB_PATH) -> set[str]:
 
 
 def _pipeline_lock_busy() -> bool:
-    if not PIPELINE_LOCK_PATH.exists():
-        return False
-    fd = os.open(str(PIPELINE_LOCK_PATH), os.O_RDONLY)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        fcntl.flock(fd, fcntl.LOCK_UN)
+        return shared_lock_busy(PIPELINE_LOCK_PATH)
+    except OSError:
         return False
-    except BlockingIOError:
-        return True
-    finally:
-        os.close(fd)
 
 
 def scan_139_full_tree(
@@ -306,14 +307,22 @@ def execute_reclamation(
             from lib.ft_139_uploader import Cloud139Client
             c139 = Cloud139Client()
             trash_fn = c139.trash_items
-        for i in range(0, len(file_ids_to_trash), 50):
-            batch = file_ids_to_trash[i:i + 50]
-            trash_fn(batch)
-            trashed_files += len(batch)
-        for i in range(0, len(dir_ids_to_trash), 50):
-            batch = dir_ids_to_trash[i:i + 50]
-            trash_fn(batch)
-            trashed_dirs += len(batch)
+        lock_cm = mutation_lock(timeout=0)
+        try:
+            lock_cm.__enter__()
+        except WriterLockBusy:
+            raise
+        try:
+            for i in range(0, len(file_ids_to_trash), 50):
+                batch = file_ids_to_trash[i:i + 50]
+                trash_fn(batch)
+                trashed_files += len(batch)
+            for i in range(0, len(dir_ids_to_trash), 50):
+                batch = dir_ids_to_trash[i:i + 50]
+                trash_fn(batch)
+                trashed_dirs += len(batch)
+        finally:
+            lock_cm.__exit__(None, None, None)
 
     return {
         "apply": bool(apply),
@@ -350,14 +359,13 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(out, ensure_ascii=False, indent=2) if args.json else "[ft_hash_dedup] disabled in policy")
         return 0
 
-    lock_fd = os.open(str(LOCK_PATH), os.O_CREAT | os.O_RDWR, 0o644)
+    lock_cm = acquire_lock_file(LOCK_PATH, timeout=0)
     try:
-        try:
-            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            print("[ft_hash_dedup] busy (lock held), exiting 75", file=sys.stderr)
-            return 75
-
+        lock_cm.__enter__()
+    except (SharedLockBusy, OSError):
+        print("[ft_hash_dedup] busy (lock held), exiting 75", file=sys.stderr)
+        return 75
+    try:
         cloud_root = args.cloud_root or _default_cloud_root()
         if args.scan_json:
             scan = json.loads(Path(args.scan_json).read_text(encoding="utf-8"))
@@ -394,13 +402,17 @@ def main(argv: list[str] | None = None) -> int:
             protect_restricted_review=protect_rr,
             already_deleted_fids=auto_fids,
         )
-        exec_res = execute_reclamation(
-            dedup_plan,
-            gc_plan,
-            apply=do_apply,
-            resolve_delete_fids=args.resolve_delete_fid,
-            purge_units=args.purge_unit,
-        )
+        try:
+            exec_res = execute_reclamation(
+                dedup_plan,
+                gc_plan,
+                apply=do_apply,
+                resolve_delete_fids=args.resolve_delete_fid,
+                purge_units=args.purge_unit,
+            )
+        except WriterLockBusy:
+            print("[ft_hash_dedup] writer lock busy, exiting 75", file=sys.stderr)
+            return 75
 
         report = {
             "ok": True,
@@ -446,9 +458,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2 if (args.finding_rc and has_findings) else 0
     finally:
         try:
-            fcntl.flock(lock_fd, fcntl.LOCK_UN)
-        finally:
-            os.close(lock_fd)
+            lock_cm.__exit__(None, None, None)
+        except OSError:
+            pass
 
 
 if __name__ == "__main__":

@@ -37,6 +37,7 @@ _ORIG_SEND_FEISHU = send_feishu_notify
 _PROJ_AT_IMPORT = os.path.abspath(PROJ)
 from lib.ft_guards import load_strm_allow_prefixes  # noqa: E402
 from lib.ft_episode_identity import episode_present  # noqa: E402
+from lib.ft_safety import SharedLockBusy, WriterLockBusy, acquire_lock_file, mutation_lock, shared_lock_path  # noqa: E402
 
 RAW_ROOT = os.path.join(PROJ, "strm_raw")
 PUB_ROOT = os.path.join(PROJ, "strm")
@@ -46,7 +47,7 @@ FAST_STATE_FILE = os.path.join(PROJ, "_fill", "strm_publish_fast.json")
 FAST_FULL_WALK_INTERVAL = 300
 PLIST_FILE = os.path.join(PROJ, "placeholder_list.json")
 LOG_FILE = os.path.join(PROJ, "_fill", "strm_publish.log")
-LOCK_FILE = "/tmp/ft_strm_publish.lock"
+LOCK_FILE = shared_lock_path("ft_strm_publish.lock", create=False)
 REPLAY_TS_FILE = "/tmp/ft_strm_publish_replay.ts"
 PAUSE_PUBLISH_FILE = os.path.join(PROJ, "_fill", "strm_publish_paused.json")
 GATE_ALERT_FILE = os.path.join(PROJ, "_fill", "strm_publish_gate_alert.ts")
@@ -639,7 +640,7 @@ def _save_fast_state(cur_sig, now_ts):
         pass
 
 
-def publish(dry=False, force=False, no_hooks=False, full=False, additive=False):
+def _publish_unlocked(dry=False, force=False, no_hooks=False, full=False, additive=False):
     if not force and os.path.exists(PAUSE_PUBLISH_FILE):
         try:
             with open(PAUSE_PUBLISH_FILE, encoding="utf-8") as f:
@@ -1257,6 +1258,26 @@ def publish(dry=False, force=False, no_hooks=False, full=False, additive=False):
     return 0
 
 
+def publish(dry=False, force=False, no_hooks=False, full=False, additive=False):
+    """Publish STRM; mutating runs hold the global _fill/writer.lock."""
+    if dry:
+        return _publish_unlocked(
+            dry=True, force=force, no_hooks=no_hooks, full=full, additive=additive
+        )
+    lock_cm = mutation_lock(timeout=0)
+    try:
+        lock_cm.__enter__()
+    except WriterLockBusy:
+        log("skip: writer lock busy")
+        return 75
+    try:
+        return _publish_unlocked(
+            dry=False, force=force, no_hooks=no_hooks, full=full, additive=additive
+        )
+    finally:
+        lock_cm.__exit__(None, None, None)
+
+
 def main():
     ap = argparse.ArgumentParser(description="Dual-buffer incremental STRM publisher")
     ap.add_argument("--dry", action="store_true")
@@ -1266,26 +1287,19 @@ def main():
     ap.add_argument("--additive", action="store_true")
     args = ap.parse_args()
 
-    os.makedirs(os.path.dirname(LOCK_FILE), exist_ok=True)
-    lf = open(LOCK_FILE, "a+")
+    lock_cm = acquire_lock_file(LOCK_FILE, timeout=30)
     try:
-        deadline = time.monotonic() + 30
-        while True:
-            try:
-                fcntl.flock(lf.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() >= deadline:
-                    log("skip: publish lock busy")
-                    return 75
-                time.sleep(0.4)
+        lock_cm.__enter__()
+    except (SharedLockBusy, OSError):
+        log("skip: publish lock busy")
+        return 75
+    try:
         return publish(dry=args.dry, force=args.force, no_hooks=args.no_hooks, full=args.full, additive=args.additive)
     finally:
         try:
-            fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
+            lock_cm.__exit__(None, None, None)
         except OSError:
             pass
-        lf.close()
 
 
 if __name__ == "__main__":

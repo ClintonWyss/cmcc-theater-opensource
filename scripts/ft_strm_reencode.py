@@ -55,23 +55,22 @@ def save_stamp(last_ts, last_full_ts):
         pass
 
 
-from lib.ft_safety import serialized_main
+from lib.ft_safety import SharedLockBusy, acquire_shared_lock, serialized_main
 
 @serialized_main
 def main():
-    lock = open("/tmp/strm_reencode.lock", "w")
-    deadline = time.time() + 20
-    got = False
-    while time.time() < deadline:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            got = True
-            break
-        except BlockingIOError:
-            time.sleep(0.4)
-    if not got:
+    lock_cm = acquire_shared_lock("ft_strm_reencode.lock", timeout=20)
+    try:
+        lock_cm.__enter__()
+    except (SharedLockBusy, OSError):
         return 75
+    try:
+        return _run_reencode()
+    finally:
+        lock_cm.__exit__(None, None, None)
 
+
+def _run_reencode():
     now = time.time()
     last_ts, last_full_ts = load_stamp()
     do_full = FORCE_FULL or DRY or (last_ts <= 0) or (now - last_full_ts >= FULL_SCAN_INTERVAL)

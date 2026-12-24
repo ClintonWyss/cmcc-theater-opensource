@@ -25,7 +25,7 @@ import ft_yeargate as yg  # noqa: E402
 
 PROJ = os.environ.get("FT_BASE_DIR") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOG = os.path.join(PROJ, "_fill/yeargate_post.log")
-LOCK = "/tmp/yeargate_post.lock"
+LOCK = None  # resolved under shared _fill/locks/ by acquire_shared_lock in main
 WL_FILE = os.path.join(PROJ, "_fill/yeargate_whitelist.txt")
 # 衍生单片不享受连载保护（连载 IP 的剧场版/电影版多为老片，如柯南剧场版 2002-2018）
 EXCEPT_KEYS = ("剧场版", "剧场", "电影版", "電影版", "大电影")
@@ -53,16 +53,19 @@ def load_whitelist():
     return wl
 
 
-from lib.ft_safety import serialized_main
+from lib.ft_safety import SharedLockBusy, acquire_shared_lock, serialized_main, shared_lock_path
 
 @serialized_main
 def main(minutes=45, dry=False):
-    with open(LOCK, "a+") as fh:
-        try:
-            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return 0
+    lock_cm = acquire_shared_lock("yeargate_post.lock", timeout=0)
+    try:
+        lock_cm.__enter__()
+    except (SharedLockBusy, OSError):
+        return 0
+    try:
         return _run_locked(minutes, dry)
+    finally:
+        lock_cm.__exit__(None, None, None)
 
 
 def _run_locked(minutes, dry):

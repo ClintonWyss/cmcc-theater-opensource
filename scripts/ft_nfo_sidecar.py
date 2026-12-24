@@ -47,10 +47,11 @@ from lib.ft_metadata_guard import (audit_directory, episode_count_details_availa
                                    needs_episode_count_details,
                                    override_conflicts, record_metadata_review, review_record,
                                    source_metadata_conflicts)
+from lib.ft_safety import SharedLockBusy, acquire_shared_lock, shared_lock_path
 
 STATE_FILE = os.path.join(PROJ, "_fill", "nfo_sidecar_state.json")
 LOG_FILE = os.path.join(PROJ, "_fill", "nfo_sidecar.log")
-LOCK_FILE = "/tmp/ft_nfo_sidecar.self.lock"
+LOCK_FILE = shared_lock_path("ft_nfo_sidecar.self.lock", create=False)
 TMDB_IMG_BASE = "https://image.tmdb.org/t/p"
 COLLECTION_DIR_RE = re.compile(r"合集|资源合集")
 STANDARD_SE_RE = re.compile(r"S\d{1,2}E\d{1,4}", re.I)
@@ -451,20 +452,18 @@ def main():
     parser.add_argument("--dry", action="store_true")
     args = parser.parse_args()
 
-    lk = open(LOCK_FILE, "a+")
+    lock_cm = acquire_shared_lock("ft_nfo_sidecar.self.lock", timeout=0)
     try:
-        fcntl.flock(lk.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+        lock_cm.__enter__()
+    except (SharedLockBusy, OSError):
         log("另一 ft_nfo_sidecar 实例正在运行，跳过")
-        lk.close()
         return 0
 
     try:
         return _run(args)
     finally:
         try:
-            fcntl.flock(lk.fileno(), fcntl.LOCK_UN)
-            lk.close()
+            lock_cm.__exit__(None, None, None)
         except OSError:
             pass
 

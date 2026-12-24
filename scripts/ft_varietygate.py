@@ -182,7 +182,7 @@ def audit(days=None, minutes=None, dry=False):
     return 0
 
 
-from lib.ft_safety import serialized_main
+from lib.ft_safety import SharedLockBusy, acquire_shared_lock, serialized_main
 
 @serialized_main
 def main():
@@ -197,13 +197,16 @@ def main():
         list_library()
         return 0
     os.makedirs(os.path.dirname(LOG), exist_ok=True)
-    lk = open("/tmp/varietygate.lock", "w")
+    lock_cm = acquire_shared_lock("ft_varietygate.lock", timeout=0)
     try:
-        fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
+        lock_cm.__enter__()
+    except (SharedLockBusy, OSError):
         print("已有 varietygate 实例在运行")
         return 0
-    return audit(days=a.days, minutes=a.minutes, dry=a.dry)
+    try:
+        return audit(days=a.days, minutes=a.minutes, dry=a.dry)
+    finally:
+        lock_cm.__exit__(None, None, None)
 
 
 if __name__ == "__main__":

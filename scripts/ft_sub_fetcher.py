@@ -29,11 +29,12 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib.ft_common import PROJ, STRM_DIR, atomic_write_json, ep_of, season_of
+from lib.ft_safety import SharedLockBusy, acquire_shared_lock, shared_lock_path
 
 NFO_STATE_FILE = os.path.join(PROJ, "_fill", "nfo_sidecar_state.json")
 STATE_FILE = os.path.join(PROJ, "_fill", "sub_fetcher_state.json")
 LOG_FILE = os.path.join(PROJ, "_fill", "sub_fetcher.log")
-LOCK_FILE = "/tmp/ft_sub_fetcher.self.lock"
+LOCK_FILE = shared_lock_path("ft_sub_fetcher.self.lock", create=False)
 
 CHINESE_LANGS = frozenset({"zh", "cn", "zh-cn", "zh-tw", "zh-hk", "yue", "wuu", "cmn"})
 HARD_ZH_SUB_RE = re.compile(r"内嵌简中|内嵌中字|内嵌字幕|硬字幕|中英硬字|简繁特效字幕|简繁双语特效字幕")
@@ -300,20 +301,18 @@ def main():
     parser.add_argument("--dry", action="store_true")
     args = parser.parse_args()
 
-    lk = open(LOCK_FILE, "a+")
+    lock_cm = acquire_shared_lock("ft_sub_fetcher.self.lock", timeout=0)
     try:
-        fcntl.flock(lk.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+        lock_cm.__enter__()
+    except (SharedLockBusy, OSError):
         log("另一 ft_sub_fetcher 实例正在运行，跳过")
-        lk.close()
         return 0
 
     try:
         return _run(args)
     finally:
         try:
-            fcntl.flock(lk.fileno(), fcntl.LOCK_UN)
-            lk.close()
+            lock_cm.__exit__(None, None, None)
         except OSError:
             pass
 

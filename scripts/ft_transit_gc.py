@@ -17,10 +17,12 @@ import sys
 import time
 from pathlib import Path
 
+from lib.ft_safety import shared_lock_busy, shared_lock_path
+
 PROJ = Path(os.environ.get("FT_BASE_DIR") or Path(__file__).resolve().parents[1])
 ALLOWED_GC_ROOT = Path(os.environ.get("FT_TRANSIT_DIR") or (PROJ / "runtime" / "_ft_transit"))
 LEDGER_PATH = PROJ / "_fill/relay_ledger.json"
-PIPELINE_LOCK = Path("/tmp/ft_relay_pipeline.lock")
+PIPELINE_LOCK = Path(shared_lock_path("ft_relay_pipeline.lock", create=False))
 FORBIDDEN_SEGMENTS = ("openlist", "data/temp", "strm", "dav-data")
 
 
@@ -93,17 +95,10 @@ def _terminal_job_ids(ledger_path: Path = LEDGER_PATH) -> dict[str, str]:
 
 
 def _pipeline_lock_busy() -> bool:
-    if not PIPELINE_LOCK.exists():
-        return False
-    fd = os.open(str(PIPELINE_LOCK), os.O_RDONLY)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        fcntl.flock(fd, fcntl.LOCK_UN)
+        return shared_lock_busy(PIPELINE_LOCK)
+    except OSError:
         return False
-    except BlockingIOError:
-        return True
-    finally:
-        os.close(fd)
 
 
 def scan_and_clean(

@@ -427,9 +427,9 @@ def series_compatible(task_text, note_text):
 
 
 import fcntl as _fcntl
-from lib.ft_safety import mutation_lock
+from lib.ft_safety import SharedLockBusy, acquire_shared_lock, mutation_lock, shared_lock_path
 
-SELF_LOCK_PATH = "/tmp/ft_multisrc.self.lock"
+SELF_LOCK_PATH = shared_lock_path("ft_multisrc.self.lock", create=False)
 
 
 def sort_candidates_round_robin(cand_tasks, lag_priority_ids, checked_map):
@@ -625,27 +625,17 @@ def _apply_switch_with_lock(tid, core, cur_url, curl, cur_dead, baseline_ep, cep
 def main():
     if not gate_ok():
         return 0
-    _self_lk_fh = None
-    lock_path = f"/tmp/ft_multisrc.only.{ONLY}.lock" if ONLY else SELF_LOCK_PATH
+    lock_name = f"ft_multisrc.only.{ONLY}.lock" if ONLY else "ft_multisrc.self.lock"
+    lock_cm = acquire_shared_lock(lock_name, timeout=0)
     try:
-        _self_lk_fh = open(lock_path, "a+")
-        _fcntl.flock(_self_lk_fh.fileno(), _fcntl.LOCK_EX | _fcntl.LOCK_NB)
-    except BlockingIOError:
-        log(f"另一 ft_multisrc 实例正在扫描 ({os.path.basename(lock_path)})，跳过重叠运行")
-        if _self_lk_fh:
-            _self_lk_fh.close()
+        lock_cm.__enter__()
+    except (SharedLockBusy, OSError):
+        log(f"另一 ft_multisrc 实例正在扫描 ({lock_name})，跳过重叠运行")
         return 75
-    except OSError:
-        _self_lk_fh = None
     try:
         return _main_body()
     finally:
-        if _self_lk_fh:
-            try:
-                _fcntl.flock(_self_lk_fh.fileno(), _fcntl.LOCK_UN)
-                _self_lk_fh.close()
-            except OSError:
-                pass
+        lock_cm.__exit__(None, None, None)
 
 
 def _main_body():
