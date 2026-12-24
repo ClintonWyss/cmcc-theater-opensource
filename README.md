@@ -1,26 +1,77 @@
 # CMCC Cloud Theater (移动云盘家庭影院编排系统)
 
+[中文](README.md) | [English](README_EN.md)
+
 [![CI](https://github.com/ClintonWyss/cmcc-theater-opensource/actions/workflows/ci.yml/badge.svg)](https://github.com/ClintonWyss/cmcc-theater-opensource/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Version 1.4.0](https://img.shields.io/badge/Version-1.4.0-0F766E.svg)](CHANGELOG.md)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](docs/DEPLOYMENT.md)
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI-009688.svg)](web/backend/)
 [![React + TypeScript](https://img.shields.io/badge/Console-React%20%2B%20TS-18181B.svg)](web/frontend/)
 
 一套面向个人私有媒体库的 **移动云盘 (139) + 片库整理引擎 + 多网盘挂载 + 找片搜索 + 原生网页控制中心 (`ft-web`) + 可选独立调度容器 (`ft-worker`)** 自动化家庭影院编排系统。核心采用 **官方 CDN 302 直链播放（零家庭宽带上行中转）+ 统一内容准入过滤（拦截纪录片/综艺/微短剧/AI漫剧/合集）+ 影片库更新防误删保护 + 系统 53 项体检** 架构；所有监控看板只读本地状态快照与轻量探针，绝不额外消耗云盘额度。
 
-## 极速上手入口（3 种模式按需选择）
+## 架构全景
 
-| 路径 | 适用人群 | 核心命令 | 耗时 |
-| --- | --- | --- | --- |
-| **路径 A：零云盘本地演示** | 先体验 4 大网页看板与 53 项体检矩阵 | `docker build -f docker/web/Dockerfile -t ft-web-demo . && docker run -d --rm -p 127.0.0.1:18080:8080 -e FT_WEB_DEMO_MODE=true --name ft-web-demo ft-web-demo` | 2 分钟 |
-| **路径 B：Core 容器栈 + 可选 `ft-worker`** | 单机 Linux / NAS 纯容器化运行核心片库与定时巡检 | `cp .env.example .env && cp configs/policy/ft_policy.example.json ft_policy.json && docker compose -f docker/docker-compose.yml --env-file .env --profile worker up -d --build` | 10 分钟 |
-| **路径 C：完整宿主机 Cron + 可选扩展** | 需要多盘夜间中转、TG 频道监听、无私钥异机加密备份 | 启用默认 Compose 栈并按 [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) 与 [`docs/ADDONS.md`](docs/ADDONS.md) 安装宿主机 Cron | 20 分钟 |
+```mermaid
+flowchart LR
+    subgraph SRC ["多盘来源（按需挂载）"]
+        M139["移动云盘 139 主库"]
+        MOPT["115 / 光鸭（可选挂载）"]
+        PS["PanSou 找片搜索"]
+    end
+
+    subgraph GUARD ["准入 / 去重 / 防误删护栏"]
+        CF["统一内容准入过滤"]
+        DD["3 层 SHA-256 去重与暂存回收"]
+        SP["STRM 双缓冲发布与防误删护栏"]
+        LK["单写者锁与单调度所有者"]
+    end
+
+    subgraph PLAY ["STRM / 302 播放链路"]
+        DAV["ft-webdav 只读 /dav/"]
+        GW["Nginx /dl/ 302 网关"]
+        CDN["移动云盘官方 CDN"]
+        PL["播放器 Filmly / Infuse / VidHub / Emby"]
+    end
+
+    subgraph OBS ["53 项体检 + Web 控制中心"]
+        HC["ft_healthcheck 53 项体检"]
+        WEB["ft-web 控制中心"]
+        ST["_fill 本地状态快照与作业台账"]
+    end
+
+    M139 --> CF
+    MOPT --> CF
+    PS --> CF
+    CF --> DD --> SP
+    LK -.-> SP
+    SP --> DAV --> PL
+    SP --> GW --> CDN --> PL
+    HC --> ST
+    WEB --> ST
+```
+
+STRM 文件只保存播放 URL；播放器经只读 WebDAV 浏览 `.strm`，点击播放时由网关返回 HTTP 302 跳转到移动云盘官方 CDN，真实视频流量不经过家庭宽带上行中转；监控与排障只读取 `_fill/` 下的本地快照和作业台账。53 项体检由 `scripts/checks/` 四个模块组成：基础服务 20 项、影片库 9 项、自动任务 6 项、运行环境 18 项，与 `scripts/ft_healthcheck.py` 真实检查项一一对应。
+
+## 5 分钟新手选路决策表
+
+| 路径 | 你将得到 | 适合谁 | 核心入口 | 预计耗时 |
+| --- | --- | --- | --- | --- |
+| **Demo：零云盘演示** | 零云盘依赖体验 4 大网页看板、53 项体检矩阵、海报墙与模拟防误删横幅 | 先看界面和验收交互，不接任何云盘 | `docker build -f docker/web/Dockerfile -t ft-web-demo . && docker run -d --rm -p 127.0.0.1:18080:8080 -e FT_WEB_DEMO_MODE=true --name ft-web-demo ft-web-demo` | 2 分钟 |
+| **Core：核心容器栈 + 可选 `ft-worker`** | 139 直链 302、只读 WebDAV、找片搜索、`ft-web` 控制中心与 53 项体检；后台维护可交给宿主机 Cron 或 `ft-worker` | 已有单机 Linux / NAS、域名与 TLS 反代，想先把核心片库跑通 | `cp .env.example .env && chmod 600 .env && cp configs/policy/ft_policy.example.json ft_policy.json && bash configs/nginx/render-nginx.sh && docker compose -f docker/docker-compose.yml --env-file .env up -d --build` | 10 分钟 |
+| **Full：完整自动化 + 可选扩展** | Core 全部能力 + 宿主机本地凭据初始化 + 定时维护 + 多盘补源、边缘反代、测试播放侧车、通知与无私钥异机加密备份 | 需要长期全自动追更、夜间多盘中转与完整灾备 | 先按 Core 启动，再按 [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) 与 [`docs/ADDONS.md`](docs/ADDONS.md) 配置 Cron 与扩展 | 20 分钟 |
+
+> **交互式向导入口**：可运行 `python3 scripts/ft_setup_wizard.py` 按提示生成 `.env`（若当前检出尚未包含该脚本，请直接执行 `cp .env.example .env && chmod 600 .env` 后按文件注释填写）。
+>
+> **排障速查**：启动、权限、302 播放、调度防撞车、Web 控制台与反代常见问题，见 [`docs/FAQ_TROUBLESHOOTING.md`](docs/FAQ_TROUBLESHOOTING.md)（15 条：现象 -> 根因 -> 一条核验命令 -> 最小修法）。
 
 > **关键文档导航**：核心与可选扩展边界见 [`docs/ADDONS.md`](docs/ADDONS.md)（清单见 `configs/core.manifest.yaml` 与 `addons/manifest.yaml`）；名词大白话速查见 [`docs/GLOSSARY.md`](docs/GLOSSARY.md)；安全策略见 [`SECURITY.md`](SECURITY.md)；版本变更见 [`CHANGELOG.md`](CHANGELOG.md)。
 
 > **架构前提与部署边界（请先阅读）**
 > 1. **单机 Linux / NAS 部署**：默认设计面向单台 Linux 主机或 NAS（Docker Engine + Docker Compose v2；可选宿主机 Python 3.10+ Cron 或独立 `ft-worker` 容器）。
 > 2. **第三方独立上游容器镜像**：`cloud-auto-save-x`（`ozoo0/cloud-auto-save-x:v1.0.9`，AGPL-3.0）、`openlist` / `ft-webdav`（`openlistteam/openlist:v4.2.10`，AGPL-3.0）、`pansou`（MIT）与可选 `lucky`（`gdy666/lucky:v3.8.1`，MIT）均作为独立上游容器镜像在运行时编排调用；本仓库以 MIT 协议开源，仅包含编排脚本、防误删护栏、网关安全模板、加密备份与原生网页控制中心，不含上游 AGPL 组件源码，详见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
-> 3. **Web 控制台与后台调度彻底解耦**：`ft-web` 专注 HTTP 看板与配置管理，默认不挂载宿主机 `data/`、`strm_raw/`、`.admin_pw` 或 Docker Socket；后台定时巡检可通过 `FT_SCHEDULER_OWNER=worker` 交给独立的 `ft-worker` 容器（`--profile worker`，经 `_fill/scheduler.lock` 单写者协调），或保持 `FT_SCHEDULER_OWNER=host` 由宿主机 Cron 驱动。注意：宿主机 Cron 不读取 `FT_SCHEDULER_OWNER`，切换为 `worker` 前请停用宿主机 crontab 条目以避免重复调度。
+> 3. **Web 控制台与后台调度彻底解耦**：`ft-web` 专注 HTTP 看板与配置管理，默认不挂载宿主机 `data/`、`strm_raw/`、`.admin_pw` 或 Docker Socket；后台定时巡检可通过 `FT_SCHEDULER_OWNER=worker` 交给独立的 `ft-worker` 容器（`--profile worker`，经 `_fill/scheduler.lock` 单写者协调），或保持 `FT_SCHEDULER_OWNER=host` 由宿主机 Cron 驱动。`scripts/ft_job.py` 与 `scripts/ft_worker.py` 都会读取该开关，只允许当前所有者执行、其余调度安全让路；但绕过 `ft_job.py` 手写的裸 crontab 不读取该开关，因此切换为 `worker` 前仍应停用宿主机 crontab 条目，避免重复调度。
 
 ---
 
@@ -80,7 +131,7 @@ openssl rand -hex 32
 ```
 
 打开 `.env` 按需填好基础信息：
-- 看片与挂库网址：`FT_HOST_LAN_IP`（单机仅本机访问保留 `127.0.0.1`，需局域网访问填服务器 LAN IP）、`FT_MV_DOMAIN`、`FT_DAV_DOMAIN`、`FT_PUBLIC_PORT`、`FT_WEBDAV_READONLY_USER`
+- 看片与挂库网址：`FT_HOST_LAN_IP`（模板里是文档示例地址，部署时必须改为服务器实际 LAN IP；单机仅本机访问填 `127.0.0.1`）、`FT_MV_DOMAIN`、`FT_DAV_DOMAIN`、`FT_PUBLIC_PORT`、`FT_WEBDAV_READONLY_USER`
 - 网页控制中心：`FT_WEB_PORT`（默认 `8080`）、`FT_WEB_ADMIN_USER`（默认 `admin`）
 - **管理后台登录密码**：`FT_WEB_ADMIN_PASSWORD`（**正式使用务必设置强密码**，留空会在 Live 模式默认禁止登录与写操作）
 - **登录凭证签名密钥**：`FT_WEB_SESSION_SECRET`（建议 32 位以上随机字符串）
@@ -148,6 +199,8 @@ FT_WEB_DEMO_MODE=true FT_WEB_PORT=8080 \
 
 ```text
 .
+├── README.md                          # 中文门面（本文件）
+├── README_EN.md                       # English landing page
 ├── .env.example                       # 统一环境变量模板（含 FT_WEB_* 控制中心设置）
 ├── .dockerignore                      # 隔离构建上下文，避免误打包本地缓存与密钥
 ├── .gitignore                         # 严格忽略密钥、运行态、影片索引、数据库与日志
@@ -157,6 +210,7 @@ FT_WEB_DEMO_MODE=true FT_WEB_PORT=8080 \
 ├── docker/
 │   ├── docker-compose.yml             # 核心服务栈 + ft-web 控制中心 (+ 可选 edge 反代 / worker 调度容器)
 │   ├── docker-compose.playback-pilot.yml  # 独立测试播放通道侧车
+│   ├── docker-compose.multidrive.yml  # 可选多盘纯 302 网关侧车
 │   ├── web/Dockerfile                 # ft-web 多阶段镜像（前端构建 -> Python 3.12 单端口托管）
 │   ├── worker/Dockerfile              # ft-worker 轻量 Python 3.12 调度镜像（无 Node / 无 Docker Socket）
 │   ├── host/                          # 可选宿主机守护单元与动态 IPv6 守护
@@ -177,7 +231,7 @@ FT_WEB_DEMO_MODE=true FT_WEB_PORT=8080 \
 │   └── manifest.yaml                  # Optional Addons 边界清单
 ├── scripts/
 │   ├── lib/                           # 公共工具库（统一配置读取、防冲突锁继承与安全校验）
-│   ├── checks/                        # 系统 53 项模块化体检
+│   ├── checks/                        # 系统 53 项模块化体检（20 基础服务 + 9 影片库 + 6 自动任务 + 18 运行环境）
 │   ├── client/                        # 控制端辅助 CLI、提醒转发与离线监控
 │   ├── git-hooks/                     # 提交前语法、密钥防泄露与基础单测钩子
 │   ├── ft_contract_lint.py            # 语法、私有路径、密钥、断链导入与零 Emoji 静态检查
@@ -192,11 +246,14 @@ FT_WEB_DEMO_MODE=true FT_WEB_PORT=8080 \
 │   ├── test_web_console.py            # 网页登录、只读保护、密码隐藏与受控操作测试
 │   ├── test_live_mode_hardening.py    # Live 模式锁继承、UTF-8/$ 密码、429 限速与边界回归测试
 │   ├── test_v111_polish.py            # 上游版本核验、53 项体检对齐与 Nginx 注入校验测试
-│   └── test_v112_real_bugs.py         # 单文件挂载 .env 写入、独立导入与 FT_CLOUD_ROOT 写域测试
+│   ├── test_v112_real_bugs.py         # 单文件挂载 .env 写入、独立导入与 FT_CLOUD_ROOT 写域测试
+│   └── test_docs_v14_links.py         # v1.4 双语文档链接、隐私红线与 Mermaid 结构校验测试
 └── docs/
     ├── ARCHITECTURE.md                # 端到端系统架构与安全边界说明
     ├── DEPLOYMENT.md                  # 详细部署、反向代理、宿主机 Cron 与灾备恢复手册
     ├── SYSTEM_CONTRACT.md             # 环境变量、状态文件、退出码与后端接口规范
+    ├── ADDONS.md / GLOSSARY.md        # Core 与扩展边界、名词大白话速查
+    ├── FAQ_TROUBLESHOOTING.md         # 新手排障 Top 15（现象/根因/核验命令/最小修法）
     └── screenshots/                   # 1440x900 (2x) Demo 模式界面预览截图
 ```
 
@@ -210,6 +267,9 @@ FT_WEB_DEMO_MODE=true FT_WEB_PORT=8080 \
 
 # 仅运行全部单元测试
 .venv/bin/python -B -m unittest discover -s tests -v
+
+# 仅运行 v1.4 文档校验测试（链接、隐私红线、Mermaid 闭合、FAQ 条目数与结构）
+.venv/bin/python -B -m unittest discover -s tests -p 'test_docs_v14_links.py' -v
 
 # 手动运行提交前安全检查钩子
 bash scripts/git-hooks/pre-commit
